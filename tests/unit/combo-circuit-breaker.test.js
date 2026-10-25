@@ -1,8 +1,10 @@
 // Regression: combo-level circuit breaker. A member that fails 3x in a row
-// (e.g. srbyte 502s) must be pushed to the back of the rotation for
-// TRANSIENT_COOLDOWN_MS so subsequent requests go straight to a healthy
-// member. Success or a request-scoped 4xx resets the strike count. Fail-open:
+// (e.g. srbyte 502s) is skipped for the cooldown while at least one healthy
+// member exists, so subsequent requests go straight to a healthy member.
+// Success or a request-scoped 4xx resets the strike count. Fail-open:
 // if every member is cooling down, the full rotation is still attempted.
+// Failover is fail-fast: within one request each member is checked exactly once
+// and errors move to the next member immediately, with no waiting.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleComboChat, _setBreakerOptions, resetComboRotation } from "../../open-sse/services/combo.js";
 import { TRANSIENT_COOLDOWN_MS } from "../../open-sse/config/errorConfig.js";
@@ -158,6 +160,28 @@ describe("combo circuit breaker", () => {
       const res = await run(handleSingleModel, ["only"]);
       expect(res.status).toBe(502);
     }
+  });
+
+  it("fail-fast: one request checks each member exactly once with no waiting", async () => {
+    const calls = [];
+    const timestamps = [];
+    const handleSingleModel = async (_body, modelStr) => {
+      calls.push(modelStr);
+      timestamps.push(Date.now());
+      if (modelStr === "m1" || modelStr === "m2") {
+        return jsonResponse({ error: { message: "boom", type: "server_error" } }, 502);
+      }
+      return okChat(`from ${modelStr}`);
+    };
+    const started = Date.now();
+    const res = await run(handleSingleModel, ["m1", "m2", "m3"]);
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(200);
+    // Each member attempted exactly once, in order, no repeats, no stalling:
+    // the first error must hand off to the next member immediately.
+    expect(calls).toEqual(["m1", "m2", "m3"]);
+    expect(elapsed).toBeLessThan(2000);
+    expect(await res.text()).toContain("from m3");
   });
 
   it("resetComboRotation clears open breaker state", async () => {

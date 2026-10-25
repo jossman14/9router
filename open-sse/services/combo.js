@@ -706,10 +706,9 @@ export async function handleComboChat({
       const claudeError = provider === "claude"
         ? classifyClaudeError(result.status, errorText, result.headers)
         : null;
-      const { shouldFallback: accountFallback, cooldownMs, requestScoped } = claudeError
+      const { shouldFallback: accountFallback, requestScoped } = claudeError
         ? {
             shouldFallback: !claudeError.requestScoped,
-            cooldownMs: claudeError.cooldownMs || 0,
             requestScoped: claudeError.requestScoped === true,
           }
         : checkFallbackError(result.status, errorText, 0, provider);
@@ -742,14 +741,11 @@ export async function handleComboChat({
         continue;
       }
 
-      // For transient errors (503/502/504), wait for cooldown before falling through
-      // so a briefly-overloaded provider gets a chance to recover rather than being
-      // skipped immediately (fixes: combo falls through on transient 503)
-      if (cooldownMs && cooldownMs > 0 && cooldownMs <= 5000 &&
-          (result.status === 503 || result.status === 502 || result.status === 504)) {
-        log.info("COMBO", `Model ${modelStr} transient ${result.status}, waiting ${cooldownMs}ms before next`);
-        await new Promise(r => setTimeout(r, cooldownMs));
-      }
+      // Fail fast: one check per member, then immediately the next — no waiting.
+      // A 502/503/504 says serve from another member NOW, not retry the broken one
+      // after a pause. The breaker above already gives the failed member its 30s
+      // cooldown; stalling this request only delays the answer the client waits for.
+      // (Removed: the old `await sleep(cooldownMs)` here, up to 5s per failed member.)
 
       // Fallback to next model
       lastError = errorText || String(result.status);
