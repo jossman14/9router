@@ -446,7 +446,11 @@ function breakerFilterModels(comboName, orderedModels, log) {
   if (healthy.length === 0 || healthy.length === orderedModels.length) return orderedModels;
   const skipped = orderedModels.filter((m) => !healthy.includes(m));
   log?.info?.("COMBO", `circuit-breaker: skipping cooling-down member(s) ${skipped.join(", ")} — trying ${healthy[0]} first`);
-  return [...healthy, ...skipped];
+  // Strict skip: cooling-down members are removed from this request entirely.
+  // They re-enter rotation once the cooldown elapses. Reordering them behind
+  // the healthy members would still retry them whenever every healthy member
+  // fails, paying the dead upstream instead of surfacing the last error.
+  return healthy;
 }
 
 export async function handleComboChat({

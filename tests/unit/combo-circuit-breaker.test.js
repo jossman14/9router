@@ -124,10 +124,32 @@ describe("combo circuit breaker", () => {
       return badGateway(); // m2 also fails so we observe breaker state via call order
     };
     for (let i = 0; i < 10; i++) await run(handleSingleModel);
-    // m1 (400) strikes must have been reset each time by checkFallbackError's
-    // requestScoped path -> reset; m2 502s accumulate but a 2-member combo
-    // fail-opens anyway. The key assertion: no crash and both were tried.
-    expect(calls.length).toBe(20);
+    // m1's request-scoped 400s never open a breaker (they reset strikes). m2's
+    // 502s accumulate, so from request 4 onward the cooldown-skipped m2 leaves
+    // only m1: request 1 tries [m1, m2] (2 calls), request 2 tries [m1, m2]
+    // (2), request 3 tries [m1, m2] (2), requests 4–10 try [m1] only (7).
+    expect(calls.length).toBe(3 * 2 + 7 * 1);
+  });
+
+  it("strict skip: open member never retried mid-cooldown even when healthy members fail", async () => {
+    const calls = [];
+    // m2 stays healthy; m1 cooldown means it must not appear on request 4+.
+    // On request 4, m2 also returns 500 — the failure should surface from m2
+    // alone, without ever touching the breaker-open m1.
+    let m2Fail = false;
+    const handleSingleModel = async (_body, modelStr) => {
+      calls.push(modelStr);
+      if (modelStr === "m1") return badGateway();
+      return m2Fail
+        ? jsonResponse({ error: { message: "boom" } }, 500)
+        : okChat(`from ${modelStr}`);
+    };
+    for (let i = 0; i < 3; i++) await run(handleSingleModel);
+    m2Fail = true;
+    calls.length = 0;
+    const res = await run(handleSingleModel);
+    expect(calls).toEqual(["m2"]); // m1 skipped by cooldown, m2 attempted
+    expect(res.status).toBe(500);  // m2's live error surfaces, m1 not retried
   });
 
   it("fail-open: single-member combo is never fully skipped", async () => {
