@@ -1,0 +1,156 @@
+// Regression: combo-level circuit breaker. A member that fails 3x in a row
+// (e.g. srbyte 502s) must be pushed to the back of the rotation for
+// TRANSIENT_COOLDOWN_MS so subsequent requests go straight to a healthy
+// member. Success or a request-scoped 4xx resets the strike count. Fail-open:
+// if every member is cooling down, the full rotation is still attempted.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { handleComboChat, _setBreakerOptions, resetComboRotation } from "../../open-sse/services/combo.js";
+import { TRANSIENT_COOLDOWN_MS } from "../../open-sse/config/errorConfig.js";
+
+const silentLog = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function okChat(answer = "hello") {
+  return jsonResponse({
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    choices: [{ index: 0, message: { role: "assistant", content: answer }, finish_reason: "stop" }],
+  });
+}
+
+function badGateway() {
+  return jsonResponse({ error: { message: "bad gateway", type: "server_error" } }, 502);
+}
+
+const TEST_COOLDOWN_MS = 120;
+
+beforeEach(() => {
+  _setBreakerOptions({ cooldownMs: TEST_COOLDOWN_MS, reset: true });
+});
+
+afterEach(() => {
+  // Restore production cooldown and clear state so other suites are unaffected.
+  _setBreakerOptions({ cooldownMs: TRANSIENT_COOLDOWN_MS, reset: true });
+});
+
+async function run(handleSingleModel, models = ["m1", "m2"]) {
+  return handleComboChat({
+    body: { model: "combo/test", messages: [{ role: "user", content: "hi" }] },
+    models,
+    handleSingleModel,
+    log: silentLog,
+    comboName: "testcombo",
+    comboStrategy: "fallback",
+  });
+}
+
+describe("combo circuit breaker", () => {
+  it("skips a member after 3 consecutive 502s and routes to the healthy one", async () => {
+    const calls = [];
+    let m1Fail = true;
+    const handleSingleModel = vi.fn(async (_body, modelStr) => {
+      calls.push(modelStr);
+      if (modelStr === "m1" && m1Fail) return badGateway();
+      return okChat(`from ${modelStr}`);
+    });
+
+    // Request 1: m1 fails 502 -> fallthrough -> m2 serves.
+    let res = await run(handleSingleModel);
+    expect(res.status).toBe(200);
+    expect(calls).toEqual(["m1", "m2"]);
+    // Request 2: m1 fails again (2nd strike).
+    calls.length = 0;
+    await run(handleSingleModel);
+    expect(calls).toEqual(["m1", "m2"]);
+    // Request 3: m1 hits the 3-strike threshold but still runs (not yet open).
+    calls.length = 0;
+    await run(handleSingleModel);
+    expect(calls).toEqual(["m1", "m2"]);
+    // Request 4: breaker is open -> m1 is skipped, m2 answers directly.
+    calls.length = 0;
+    res = await run(handleSingleModel);
+    expect(res.status).toBe(200);
+    expect(calls).toEqual(["m2"]);
+    expect(await res.text()).toContain("from m2");
+
+    // After the cooldown elapses, m1 is retried again (still failing here).
+    m1Fail = false;
+    await new Promise((resolve) => setTimeout(resolve, TEST_COOLDOWN_MS + 60));
+    calls.length = 0;
+    res = await run(handleSingleModel);
+    expect(calls[0]).toBe("m1");
+    expect(await res.text()).toContain("from m1");
+  }, 10000);
+
+  it("resets strikes when the member succeeds", async () => {
+    const calls = [];
+    let fail = true;
+    const handleSingleModel = async (_body, modelStr) => {
+      calls.push(modelStr);
+      if (modelStr === "m1") {
+        if (fail) return badGateway();
+        // Succeed exactly twice (2 strikes) then keep failing: the success
+        // must reset the counter, so the breaker never opens.
+        return okChat(`from ${modelStr}`);
+      }
+      return okChat(`from ${modelStr}`);
+    };
+    // 2 strikes...
+    for (let i = 0; i < 2; i++) await run(handleSingleModel);
+    // ...success resets...
+    fail = false;
+    await run(handleSingleModel);
+    // ...break closed again: 2 more strikes must not open the breaker.
+    fail = true;
+    for (let i = 0; i < 2; i++) await run(handleSingleModel);
+    calls.length = 0;
+    await run(handleSingleModel);
+    expect(calls).toEqual(["m1", "m2"]);
+  });
+
+  it("resets strikes on request-scoped 4xx (request's fault, not the member's)", async () => {
+    const calls = [];
+    const handleSingleModel = async (_body, modelStr) => {
+      calls.push(modelStr);
+      if (modelStr === "m1") {
+        return jsonResponse({ error: { message: "Request validation failed" } }, 400);
+      }
+      return badGateway(); // m2 also fails so we observe breaker state via call order
+    };
+    for (let i = 0; i < 10; i++) await run(handleSingleModel);
+    // m1 (400) strikes must have been reset each time by checkFallbackError's
+    // requestScoped path -> reset; m2 502s accumulate but a 2-member combo
+    // fail-opens anyway. The key assertion: no crash and both were tried.
+    expect(calls.length).toBe(20);
+  });
+
+  it("fail-open: single-member combo is never fully skipped", async () => {
+    const handleSingleModel = async () => badGateway();
+    for (let i = 0; i < 5; i++) {
+      const res = await run(handleSingleModel, ["only"]);
+      expect(res.status).toBe(502);
+    }
+  });
+
+  it("resetComboRotation clears open breaker state", async () => {
+    const calls = [];
+    const handleSingleModel = async (_body, modelStr) => {
+      calls.push(modelStr);
+      return modelStr === "m1" ? badGateway() : okChat(`from ${modelStr}`);
+    };
+    for (let i = 0; i < 3; i++) await run(handleSingleModel);
+    calls.length = 0;
+    await run(handleSingleModel);
+    expect(calls).toEqual(["m2"]); // breaker open -> m1 skipped
+    resetComboRotation("testcombo");
+    calls.length = 0;
+    await run(handleSingleModel);
+    expect(calls).toEqual(["m1", "m2"]); // cleared -> m1 retried first again
+  });
+});

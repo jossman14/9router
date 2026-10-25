@@ -4,6 +4,7 @@
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
 import { classifyClaudeError } from "../utils/claudeCloaking.js";
+import { TRANSIENT_COOLDOWN_MS } from "../config/errorConfig.js";
 import { unavailableResponse } from "../utils/error.js";
 import { CAPABILITY_TIER, createCapabilityRanker } from "./capacityAdapter.js";
 import { parseModel } from "./model.js";
@@ -289,9 +290,17 @@ export function resetComboRotation(comboName) {
   if (comboName) {
     comboRotationState.delete(comboName);
     clearStickyComboSession(comboName);
+    for (const key of [...breakerStrikes.keys(), ...breakerUntil.keys()]) {
+      if (key.startsWith(`${comboName}\u0000`)) {
+        breakerStrikes.delete(key);
+        breakerUntil.delete(key);
+      }
+    }
   } else {
     comboRotationState.clear();
     clearStickyComboSession();
+    breakerStrikes.clear();
+    breakerUntil.clear();
   }
 }
 
@@ -376,6 +385,70 @@ export function isZeroContentResponse(data) {
  * @param {Function|null} [options.resolveSmartChoice=null] - Smart router resolver callback: (body, models) => Promise<{ choice, probabilities, confidence } | null>
  * @returns {Promise<Response>}
  */
+// Circuit breaker for combo members (per-process, best-effort).
+// A member that fails CONSECUTIVE_BREAKER_TRIPS times in a row is skipped at the
+// front of the rotation for TRANSIENT_COOLDOWN_MS, so requests go straight to a
+// healthy member instead of paying the failed attempt each time. "Consecutive"
+// is per member: any success (or a request-scoped 4xx, which is the request's
+// fault, not the member's) resets that member's count. Fail-open: if every
+// member is cooling down, the full rotation is still attempted (last member
+// always runs), so a single-member combo can never be disabled by this.
+const CONSECUTIVE_BREAKER_TRIPS = 3;
+let breakerCooldownMs = TRANSIENT_COOLDOWN_MS; // overridable for tests
+const breakerStrikes = new Map(); // "comboName\u0000modelStr" -> { count, firstAt }
+const breakerUntil = new Map();  // "comboName\u0000modelStr" -> open-until epoch ms
+
+/** Test-only: shrink the cooldown and reset all breaker state. */
+export function _setBreakerOptions({ cooldownMs, reset } = {}) {
+  if (Number.isFinite(cooldownMs)) breakerCooldownMs = cooldownMs;
+  if (reset) {
+    breakerStrikes.clear();
+    breakerUntil.clear();
+  }
+}
+
+function breakerKey(comboName, modelStr) {
+  return `${comboName || ""}\u0000${modelStr}`;
+}
+
+function breakerRecordFailure(comboName, modelStr, status, log) {
+  const key = breakerKey(comboName, modelStr);
+  const now = Date.now();
+  // 4xx request-scoped failures (except auth/quota) are not the member's fault.
+  if (status >= 400 && status < 500 && status !== 401 && status !== 402 && status !== 403 && status !== 429) {
+    breakerStrikes.delete(key);
+    return;
+  }
+  const strike = breakerStrikes.get(key);
+  const count = (strike ? strike.count : 0) + 1;
+  if (count >= CONSECUTIVE_BREAKER_TRIPS) {
+    breakerStrikes.delete(key);
+    breakerUntil.set(key, now + breakerCooldownMs);
+    log?.warn?.("COMBO", `circuit-breaker: ${modelStr} failed ${count}x consecutively — skipping for ${Math.round(breakerCooldownMs / 1000)}s`);
+  } else {
+    breakerStrikes.set(key, { count, firstAt: strike?.firstAt || now });
+  }
+}
+
+function breakerRecordSuccess(comboName, modelStr) {
+  const key = breakerKey(comboName, modelStr);
+  breakerStrikes.delete(key);
+  breakerUntil.delete(key);
+}
+
+/** Drop members whose breaker is open, unless that leaves nothing to try. */
+function breakerFilterModels(comboName, orderedModels, log) {
+  const now = Date.now();
+  for (const [key, until] of breakerUntil) {
+    if (until <= now) breakerUntil.delete(key);
+  }
+  const healthy = orderedModels.filter((m) => !breakerUntil.has(breakerKey(comboName, m)));
+  if (healthy.length === 0 || healthy.length === orderedModels.length) return orderedModels;
+  const skipped = orderedModels.filter((m) => !healthy.includes(m));
+  log?.info?.("COMBO", `circuit-breaker: skipping cooling-down member(s) ${skipped.join(", ")} — trying ${healthy[0]} first`);
+  return [...healthy, ...skipped];
+}
+
 export async function handleComboChat({
   body,
   models,
@@ -499,6 +572,10 @@ export async function handleComboChat({
       rotatedModels = reordered;
     }
   }
+
+  // Circuit breaker: push members with an open breaker to the back so healthy
+  // members are tried first. Fail-open when every member is cooling down.
+  rotatedModels = breakerFilterModels(comboName, rotatedModels, log);
   
   let lastError = null;
   let earliestRetryAfter = null;
@@ -565,11 +642,13 @@ export async function handleComboChat({
           }
 
           log.info("COMBO", `Model ${modelStr} succeeded`);
+          breakerRecordSuccess(comboName, modelStr);
           return result;
         }
 
         if (peeked.outcome === "content") {
           log.info("COMBO", `Model ${modelStr} succeeded${peeked.timedOut ? " (peek deadline; committed)" : ""}`);
+          breakerRecordSuccess(comboName, modelStr);
           return peeked.response;
         }
 
@@ -589,6 +668,8 @@ export async function handleComboChat({
         peeked.response.body?.cancel?.().catch(() => {});
         lastError = `empty generation (${reasonLabel})`;
         if (!lastStatus) lastStatus = 502;
+        // An empty/malformed generation is a member failure, same as a 502.
+        breakerRecordFailure(comboName, modelStr, 502, log);
         continue;
       }
 
@@ -638,6 +719,7 @@ export async function handleComboChat({
 
       if (!shouldFallback && !requestScoped) {
         log.warn("COMBO", `Model ${modelStr} failed (no fallback)`, { status: result.status });
+        breakerRecordFailure(comboName, modelStr, result.status, log);
         return result;
       }
 
@@ -669,12 +751,14 @@ export async function handleComboChat({
       lastError = errorText || String(result.status);
       if (!lastStatus) lastStatus = result.status;
       log.warn("COMBO", `Model ${modelStr} failed, trying next`, { status: result.status });
+      breakerRecordFailure(comboName, modelStr, result.status, log);
     } catch (error) {
       // Catch unexpected exceptions to ensure fallback continues
       onFailure?.(modelStr);
       lastError = error.message || String(error);
       if (!lastStatus) lastStatus = 500;
       log.warn("COMBO", `Model ${modelStr} threw error, trying next`, { error: lastError });
+      breakerRecordFailure(comboName, modelStr, 0, log);
     }
   }
 
