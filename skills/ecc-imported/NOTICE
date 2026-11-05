@@ -1,0 +1,2 @@
+Prompts in this folder are imported from https://github.com/affaan-m/ECC (MIT License, Copyright (c) Affaan Mustafa)
+via thunderkex/9router-extended. Used read-only by the ECC auto skill router (src/lib/skills/ecc.js).

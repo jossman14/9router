@@ -31,3 +31,58 @@ describe("prompt skills", () => {
     expect(out).toEqual([{ id: "short", text: "Answer in 10 words." }]);
   });
 });
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { resolveSkillPrompts } from "../../src/lib/skills/promptSkills.js";
+import { scoreQuery, buildIndex, lastUserText } from "../../src/lib/skills/tfidf.js";
+
+const ask = (text) => ({ messages: [{ role: "system", content: "x" }, { role: "user", content: text }] });
+
+describe("skill routing", () => {
+  it("smart skills fire only on a matching topic", async () => {
+    const settings = { skillStates: { "commit-lint": { enabled: true, mode: "smart" }, "taste-skill": { enabled: true, mode: "smart" } } };
+    const commit = await resolveSkillPrompts(settings, ask("write a conventional commit message for this git diff"));
+    expect(commit.map((s) => s.id)).toContain("commit-lint");
+    expect(commit.map((s) => s.id)).not.toContain("taste-skill");
+    expect(await resolveSkillPrompts(settings, ask("hi"))).toEqual([]);
+  });
+
+  it("always skills ignore the message", async () => {
+    const out = await resolveSkillPrompts({ skillStates: { "commit-lint": { enabled: true } } }, ask("hi"));
+    expect(out.map((s) => s.id)).toEqual(["commit-lint"]);
+  });
+
+  it("ECC router injects the best catalog match", async () => {
+    const cwd = process.cwd();
+    process.chdir(path.resolve(__dirname, "../.."));
+    try {
+      const out = await resolveSkillPrompts({ eccRouter: { enabled: true } }, ask("write playwright e2e browser tests for the login flow"));
+      expect(out.length).toBe(1);
+      expect(out[0].id).toMatch(/^ecc:/);
+      expect(out[0].text).toContain("--- ECC Skill:");
+    } finally { process.chdir(cwd); }
+  });
+
+  it("Hermes memory goes only to allowed API keys", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-"));
+    fs.mkdirSync(path.join(home, "memories"));
+    fs.writeFileSync(path.join(home, "memories", "MEMORY.md"), "fact one\n§\nfact two");
+    process.env.HERMES_HOME = home;
+    try {
+      const settings = { hermesMemory: { enabled: true, keyIds: ["k1"] } };
+      const allowed = await resolveSkillPrompts(settings, ask("hello there"), { apiKeyId: "k1" });
+      expect(allowed.find((s) => s.id === "hermes-memory")?.text).toContain("- fact one\n- fact two");
+      expect(await resolveSkillPrompts(settings, ask("hello there"), { apiKeyId: "k2" })).toEqual([]);
+      expect(await resolveSkillPrompts(settings, ask("hello there"))).toEqual([]);
+    } finally { delete process.env.HERMES_HOME; fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it("tfidf reads the last user turn across body formats", () => {
+    expect(lastUserText({ contents: [{ role: "user", parts: [{ text: "gemini q" }] }] })).toBe("gemini q");
+    expect(lastUserText({ messages: [{ role: "user", content: [{ type: "text", text: "claude q" }] }] })).toBe("claude q");
+    const idx = buildIndex([{ id: "a", name: "sql", description: "database queries" }, { id: "b", name: "css", description: "styling" }]);
+    expect(scoreQuery(idx, "optimize this sql query")[0].id).toBe("a");
+  });
+});

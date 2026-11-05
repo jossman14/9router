@@ -6,6 +6,21 @@
 // public dashboard).
 
 import { BUNDLED_SKILLS } from "./bundled.js";
+import { buildIndex, scoreQuery, lastUserText, isTrivialQuery } from "./tfidf.js";
+import { matchEccSkills } from "./ecc.js";
+import { readHermesMemory, formatMemoryBlock } from "./hermesMemory.js";
+
+// Routing hints for the bundled skills in "smart" mode.
+const BUNDLED_KEYWORDS = {
+  "taste-skill": ["ui", "frontend", "design", "css", "layout", "component", "landing page", "tailwind", "react", "dashboard"],
+  "human-handwritten": ["write", "writing", "prose", "essay", "article", "copy", "blog", "email"],
+  "watermarks-remover": ["watermark", "unicode", "invisible characters", "clean text", "ai detection"],
+  "commit-lint": ["commit", "git", "conventional commits", "changelog", "commit message"],
+  "human-commit": ["commit", "git", "commit message"],
+};
+export const DEFAULT_THRESHOLD = 0.35;
+// The ECC catalog is large, so loose matches are common; good matches score 0.65+.
+export const ECC_DEFAULT_THRESHOLD = 0.6;
 
 export const SKILL_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const MAX_PROMPT = 8000;
@@ -24,12 +39,13 @@ export function listSkills(settings = {}) {
   const states = settings.skillStates || {};
   const custom = Array.isArray(settings.customSkills) ? settings.customSkills : [];
   return [
-    ...BUNDLED_SKILLS.map((s) => ({ ...s, builtin: true })),
+    ...BUNDLED_SKILLS.map((s) => ({ ...s, keywords: BUNDLED_KEYWORDS[s.id] || [], builtin: true })),
     ...custom.map((s) => ({ ...s, builtin: false })),
   ].map((s) => {
     const st = states[s.id] || {};
     const config = Object.fromEntries((s.config_schema || []).map((c) => [c.key, sliderValue(c, st.config?.[c.key])]));
-    return { ...s, enabled: st.enabled === true, config };
+    const threshold = Number.isFinite(Number(st.threshold)) ? clamp(Number(st.threshold), 0.05, 1) : DEFAULT_THRESHOLD;
+    return { ...s, enabled: st.enabled === true, mode: st.mode === "smart" ? "smart" : "always", threshold, config };
   });
 }
 
@@ -47,9 +63,58 @@ export function renderSkillPrompt(skill) {
   return text.trim();
 }
 
-/** Prompts for every enabled skill, in list order. */
+/** Prompts for every enabled "always" skill, in list order (no routing). */
 export function activeSkillPrompts(settings) {
-  return listSkills(settings).filter((s) => s.enabled && s.prompt).map((s) => ({ id: s.id, text: renderSkillPrompt(s) }));
+  return listSkills(settings).filter((s) => s.enabled && s.mode === "always" && s.prompt).map((s) => ({ id: s.id, text: renderSkillPrompt(s) }));
+}
+
+export function eccSettings(settings = {}) {
+  const e = settings.eccRouter || {};
+  return {
+    enabled: e.enabled === true,
+    threshold: Number.isFinite(Number(e.threshold)) ? clamp(Number(e.threshold), 0.05, 1) : ECC_DEFAULT_THRESHOLD,
+    maxSkills: Number.isFinite(Number(e.maxSkills)) ? clamp(Math.round(Number(e.maxSkills)), 1, 3) : 1,
+  };
+}
+
+export function hermesSettings(settings = {}) {
+  const h = settings.hermesMemory || {};
+  return { enabled: h.enabled === true, keyIds: Array.isArray(h.keyIds) ? h.keyIds.filter((k) => typeof k === "string") : [] };
+}
+
+/**
+ * Everything to inject for one request: "always" skills, "smart" skills whose
+ * TF-IDF score against the last user message clears their threshold, ECC matches,
+ * and the Hermes memory block when this API key is allowed to see it.
+ * Fail-open: a routing error never blocks the request.
+ */
+export async function resolveSkillPrompts(settings = {}, body = null, { apiKeyId = null, log = null } = {}) {
+  const out = activeSkillPrompts(settings);
+  const query = lastUserText(body);
+  const routed = !isTrivialQuery(query);
+  try {
+    const smart = listSkills(settings).filter((s) => s.enabled && s.mode === "smart" && s.prompt);
+    if (routed && smart.length) {
+      const byId = Object.fromEntries(smart.map((s) => [s.id, s]));
+      for (const m of scoreQuery(buildIndex(smart), query)) {
+        if (m.score >= byId[m.id].threshold) out.push({ id: m.id, text: renderSkillPrompt(byId[m.id]), score: m.score });
+      }
+    }
+    const ecc = eccSettings(settings);
+    if (routed && ecc.enabled) {
+      for (const m of await matchEccSkills(query, ecc)) {
+        out.push({ id: `ecc:${m.id}`, score: m.score, text: `--- ECC Skill: ${m.name} (auto-selected, confidence ${m.score.toFixed(2)}) ---\n${m.prompt}\n--- End ECC Skill ---` });
+      }
+    }
+    const hermes = hermesSettings(settings);
+    if (hermes.enabled && apiKeyId && hermes.keyIds.includes(apiKeyId)) {
+      const block = formatMemoryBlock(await readHermesMemory());
+      if (block) out.push({ id: "hermes-memory", text: block });
+    }
+  } catch (err) {
+    log?.warn?.("SKILLS", `skill routing failed (fail-open): ${err?.message || err}`);
+  }
+  return out;
 }
 
 const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -74,6 +139,8 @@ export function validateCustomSkill(input) {
     const def = Number.isFinite(Number(c.default)) ? clamp(Number(c.default), min, max) : min;
     config_schema.push({ key, type: "slider", label: str(c.label, MAX_TEXT) || key, min, max, default: def });
   }
-  return { skill: { id, name, description: str(input.description, 500), prompt, config_schema } };
+  const keywords = (Array.isArray(input.keywords) ? input.keywords : typeof input.keywords === "string" ? input.keywords.split(",") : [])
+    .map((k) => str(k, 60)).filter(Boolean).slice(0, 30);
+  return { skill: { id, name, description: str(input.description, 500), prompt, keywords, config_schema } };
 }
 

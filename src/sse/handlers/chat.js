@@ -9,7 +9,8 @@ import {
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
-import { activeSkillPrompts } from "@/lib/skills/promptSkills.js";
+import { resolveSkillPrompts, hermesSettings } from "@/lib/skills/promptSkills.js";
+import { getApiKeyByKey } from "@/lib/db/index.js";
 import { providerNotWorkerSafeResponse } from "@/lib/db/providerEligibility.js";
 import { acquire, RateLimitTimeoutError } from "open-sse/services/rateLimiter.js";
 import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLimitGate.js";
@@ -543,6 +544,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     const chatSettings = await getSettings();
     const { active, presets } = chatSettings.customPromptConfig || {};
     const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
+    // Hermes memory goes only to API keys the user allowed; resolve the key id only when needed.
+    const skillApiKeyId = hermesSettings(chatSettings).enabled && apiKey ? (await getApiKeyByKey(apiKey).catch(() => null))?.id : null;
+    const skillPrompts = await resolveSkillPrompts(chatSettings, body, { apiKeyId: skillApiKeyId, log });
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
@@ -568,7 +572,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       customPromptEnabled: !!chatSettings.customPromptEnabled,
       customPrompt: promptPreset?.system ?? chatSettings.customPrompt ?? "",
       customPromptPairs: promptPreset?.pairs,
-      skillPrompts: activeSkillPrompts(chatSettings),
+      skillPrompts,
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,

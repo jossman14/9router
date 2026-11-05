@@ -30,6 +30,13 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
     console.log(`[standalone-assets] Copied public assets to ${publicDestination}`);
   }
 
+  // Read-only skill prompts (ECC catalog) loaded at runtime from <cwd>/skills.
+  const skillsSource = resolve(projectRoot, "skills");
+  if (existsSync(skillsSource)) {
+    cpSync(skillsSource, resolve(standaloneDir, "skills"), { recursive: true, force: true });
+    console.log(`[standalone-assets] Copied skills to ${resolve(standaloneDir, "skills")}`);
+  }
+
   // Without it beside server.js the standalone build serves requests unsanitized.
   const serverWrapperSource = resolve(projectRoot, "custom-server.js");
   const serverWrapperDestination = resolve(standaloneDir, "custom-server.js");
