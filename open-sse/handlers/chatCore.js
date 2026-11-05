@@ -54,7 +54,7 @@ export function stripContinuityFields(body) {
  * @param {object} options.credentials - Provider credentials
  * @param {string} options.sourceFormatOverride - Override detected source format (e.g. "openai-responses")
  */
-export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, onRelease, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, responseFooterEnabled, responseFooterText, requestedModel, settings }) {
+export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, onRelease, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, skillPrompts, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, responseFooterEnabled, responseFooterText, requestedModel, settings }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
@@ -331,6 +331,11 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
         translatedBody.prompt_cache_key = sessionSeed;
       }
     }
+  }
+
+  // Prompt skills (dashboard → Skills): each enabled skill's rendered prompt
+  if (Array.isArray(skillPrompts)) {
+    for (const sp of skillPrompts) if (injectCustomPrompt(translatedBody, finalFormat, sp.text)) xf.push(`SKILL:${sp.id}`);
   }
 
   // PXPIPE: image bulky context (Claude-format bodies only), last saver before dispatch

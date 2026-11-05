@@ -8,6 +8,7 @@ import {
   getSkillRawUrl,
   getSkillBlobUrl,
 } from "@/shared/constants/skills";
+import PromptSkillsCard from "./PromptSkillsCard";
 
 function CopyButton({ value, label = "Copy link" }) {
   const { copied, copy } = useCopyToClipboard(2000);
@@ -77,6 +78,8 @@ function SkillRow({ skill }) {
 export default function SkillsPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      <PromptSkillsCard />
+
       <Card padding="md">
         <div className="text-xs text-text-muted mb-2">Paste this to your AI:</div>
         <div className="px-3 py-2 rounded bg-surface-2 font-mono text-[12px] text-text-main">

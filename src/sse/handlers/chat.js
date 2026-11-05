@@ -9,6 +9,7 @@ import {
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
+import { activeSkillPrompts } from "@/lib/skills/promptSkills.js";
 import { providerNotWorkerSafeResponse } from "@/lib/db/providerEligibility.js";
 import { acquire, RateLimitTimeoutError } from "open-sse/services/rateLimiter.js";
 import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLimitGate.js";
@@ -567,6 +568,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       customPromptEnabled: !!chatSettings.customPromptEnabled,
       customPrompt: promptPreset?.system ?? chatSettings.customPrompt ?? "",
       customPromptPairs: promptPreset?.pairs,
+      skillPrompts: activeSkillPrompts(chatSettings),
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,
