@@ -751,7 +751,8 @@ export async function handleComboChat({
       lastError = errorText || String(result.status);
       if (!lastStatus) lastStatus = result.status;
       log.warn("COMBO", `Model ${modelStr} failed, trying next`, { status: result.status });
-      breakerRecordFailure(comboName, modelStr, result.status, log);
+      // Our own rpm/concurrency cap is busy-not-broken: don't strike the breaker.
+      if (!result.headers?.get?.("x-9router-local-limit")) breakerRecordFailure(comboName, modelStr, result.status, log);
     } catch (error) {
       // Catch unexpected exceptions to ensure fallback continues
       onFailure?.(modelStr);

@@ -6,6 +6,7 @@ import { RequestLogger, SegmentedControl } from "@/shared/components";
 import UsageStats, { UsagePageSkeleton, UsageStatsSkeleton } from "@/shared/components/UsageStats";
 import RequestDetailsTab from "./components/RequestDetailsTab";
 import ApiKeyUsageTab from "./components/ApiKeyUsageTab";
+import LiveProviderLimits from "./components/LiveProviderLimits";
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -67,6 +68,7 @@ function UsageContent() {
         )}
       </div>
 
+      {activeTab === "overview" && <LiveProviderLimits />}
       {activeTab === "overview" && (
         <Suspense fallback={<UsageStatsSkeleton />}>
           <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector />

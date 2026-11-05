@@ -200,3 +200,17 @@ describe("combo circuit breaker", () => {
     expect(calls).toEqual(["m1", "m2"]); // cleared -> m1 retried first again
   });
 });
+
+describe("combo — local rpm/concurrency cap spills over", () => {
+  const localLimit = () => new Response(JSON.stringify({ error: { message: "limit" } }), {
+    status: 429, headers: { "content-type": "application/json", "x-9router-local-limit": "1" },
+  });
+
+  it("serves from the next member and keeps the first member primary", async () => {
+    const calls = [];
+    const handler = async (_b, m) => { calls.push(m); return m === "m1" ? localLimit() : okChat(); };
+    for (let i = 0; i < 4; i++) expect((await run(handler)).status).toBe(200);
+    // Never tripped: m1 is still tried first on every request.
+    expect(calls).toEqual(["m1", "m2", "m1", "m2", "m1", "m2", "m1", "m2"]);
+  });
+});

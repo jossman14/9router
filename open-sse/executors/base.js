@@ -104,8 +104,9 @@ export class BaseExecutor {
     const retryAttemptsByUrl = {};
     const forceFreshSocketByUrl = {};
 
-    // Merge default retry config with provider-specific config
-    const retryConfig = { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
+    // Merge default retry config with provider-specific config. Combo members pass
+    // noRetry: the combo's next model is the retry, so don't stall on this one.
+    const retryConfig = providerOverrides?.noRetry ? {} : { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
 
     // Schedule retry via retryConfig[statusKey]. Returns true when caller should `urlIndex--; continue`
     // response (optional) lets a subclass hook compute a dynamic delay (e.g. antigravity Retry-After).

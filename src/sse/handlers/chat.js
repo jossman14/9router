@@ -262,7 +262,7 @@ async function doHandleChat(request, clientRawRequest, setReleaseApiKey, safeRel
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, context, modelStr),
+        (b, m) => handleSingleModelChat(b, m, { ...context, inCombo: true }, modelStr),
         adapterAdded
       ),
       log,
@@ -291,7 +291,7 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
     comboLookup = Object.fromEntries((await getCombos()).map((c) => [c.name, c.models]));
   }
   const capabilityRank = required.size ? createCapabilityRanker(required, comboLookup, path) : null;
-  const child = { ...context, path, comboLookup, deferUnsupported: null, displayModel: modelStr };
+  const child = { ...context, path, comboLookup, deferUnsupported: null, displayModel: modelStr, inCombo: true };
   if (comboStrategy === "fusion") {
     const panel = [];
     const remaining = [];
@@ -362,7 +362,7 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
 }
 
 async function handleSingleModelChat(body, modelStr, context, requestedModel = null) {
-  const { clientRawRequest, request, apiKey, comboLookup, path, safeReleaseApiKey } = context;
+  const { clientRawRequest, request, apiKey, comboLookup, path, safeReleaseApiKey, inCombo } = context;
   const doReleaseApiKey = () => {
     try { safeReleaseApiKey?.(); } catch {}
   };
@@ -460,7 +460,8 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
         const timeoutMs = Number(credentials.queueTimeoutMs) > 0 ? credentials.queueTimeoutMs : 60000;
         // While another account may still have a free slot, probe this one with
         // timeout 0 so a full concurrency slot spills over instead of queueing.
-        const attemptTimeoutMs = probeLimits ? 0 : timeoutMs;
+        // Inside a combo never queue: a full slot spills to the next combo model.
+        const attemptTimeoutMs = probeLimits || inCombo ? 0 : timeoutMs;
         const releaseFn = await acquire("provider", credentials.connectionId, {
           rpm: credentials.rpm,
           concurrency: credentials.concurrency,
@@ -475,6 +476,14 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
         }
       } catch (e) {
         if (e instanceof RateLimitTimeoutError) {
+          if (inCombo) {
+            log.info("RATELIMIT", `[${provider}/${model}] ${credentials.connectionName} at its rpm/concurrency limit → next account / combo model`);
+            excludeConnectionIds.add(credentials.connectionId);
+            lastError = e.message || `[${provider}/${model}] local rate limit`;
+            lastStatus = HTTP_STATUS.RATE_LIMITED;
+            lastHeaders = { "x-9router-local-limit": "1" };
+            continue;
+          }
           // RPM window or concurrency slots full on this account: try the next
           // account before queueing/failing, so a client is served by a free
           // account instead of waiting out the window. The last resort (every
@@ -567,7 +576,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       onPxpipeEvent: appendPxpipeEvent,
       providerThinking,
       // Per-provider user overrides (custom headers / connect timeout) from settings
-      providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
+      providerOverrides: inCombo
+        ? { ...((chatSettings.providerOverrides || {})[provider] || {}), noRetry: true }
+        : (chatSettings.providerOverrides || {})[provider] || null,
       // Basic Chat renders its own footer under each reply (per-browser field
       // toggles + custom note), so injecting the server footer into the text
       // as well would show it twice. Server footer is for external API clients.
@@ -631,7 +642,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
 
     // Exhausted Antigravity model is blocked only in RAM cache until upstream resetAt.
     // Do not persist a modelLock_* for this path.
-    const shouldFallback = provider === "antigravity" && quotaResetMs
+    // Inside a combo any error just hands off to the next model, without locking the
+    // account, so the next request starts again from the combo's first model.
+    const shouldFallback = inCombo || (provider === "antigravity" && quotaResetMs)
       ? true
       : (await markAccountUnavailable(credentials.connectionId, result.status, result.rawError || result.error, provider, model, resetsAtMs)).shouldFallback;
 

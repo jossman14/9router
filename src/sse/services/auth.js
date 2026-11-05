@@ -152,7 +152,8 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       getAzureDeploymentPool(conn.providerSpecificData).includes(model));
 
     // Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
-    const availableConnections = connections.filter(c => {
+    const staleConnections = [];
+    let availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
       // A connection marked unavailable with no active model lock is stale: the
@@ -164,10 +165,8 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       // NOTE: statuses that describe the MODEL/REQUEST, not the credential,
       // must NEVER be permanently skipped once their cooldown expires:
       //   400 request rejected, 404 model missing, 406 model unsupported,
-      //   429 rate limited. A 404 used to poison the marker forever (the model
-      // lock expires, then the account is skipped with no way back), which
-      // turned one missing model into a dead credential.
-      if (c.testStatus === "unavailable" && skipsStaleUnavailable(c.errorCode) && !getEarliestModelLockUntil(c)) return false;
+      //   429 rate limited.
+      if (c.testStatus === "unavailable" && skipsStaleUnavailable(c.errorCode) && !getEarliestModelLockUntil(c)) { staleConnections.push(c); return false; }
       if (isAzureDeployment) {
         const data = c.providerSpecificData;
         if (data?.deploymentMode === "pool" && !getAzureDeploymentPool(data).includes(model)) return false;
@@ -187,6 +186,10 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       }
       return true;
     });
+    // Fail open: when only stale-marked accounts remain (their cooldown has
+    // expired), try them rather than reporting "No active credentials" until a
+    // manual probe — a single-account provider would otherwise stay dead forever.
+    if (availableConnections.length === 0 && staleConnections.length > 0) availableConnections = staleConnections;
 
     log.debug("AUTH", `${provider} | available: ${availableConnections.length}/${connections.length}`);
     connections.forEach(c => {

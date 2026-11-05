@@ -227,6 +227,9 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     translatedBody.model = stripThinkingSuffix(upstreamModel);
   }
   if (Array.isArray(body.input) || sourceFormat === FORMATS.OPENAI_RESPONSES) stripContinuityFields(translatedBody);
+  // A client that omits `stream` is served SSE here (body.stream !== false), but
+  // OpenAI-compatible upstreams treat a missing field as false and answer JSON.
+  if (targetFormat === FORMATS.OPENAI && translatedBody.stream === undefined) translatedBody.stream = stream;
 
   // Tool normalization: MCP-equivalent built-in dedup (Claude clients) + same-name
   // dedup for DeepSeek models (upstream rejects duplicate tool names on all endpoints).

@@ -79,3 +79,21 @@ test("getEarliestModelLockUntil ignores non-lock keys and empty values", () => {
   assert.equal(getEarliestModelLockUntil({ testStatus: "unavailable", name: "x", modelLock_a: null }), null);
   assert.equal(getEarliestModelLockUntil(null), null);
 });
+
+// Mirrors the fail-open added after the filter: stale accounts are used when
+// nothing else is left, so a single-account provider recovers on its own.
+const pick = (conns) => {
+  const stale = conns.filter(isSkippable);
+  const available = conns.filter((c) => !isSkippable(c));
+  return available.length ? available : stale;
+};
+
+test("only stale accounts left → they are tried instead of none", () => {
+  const only = { id: "srb", testStatus: "unavailable", modelLock_auto: pastIso() };
+  assert.deepEqual(pick([only]).map((c) => c.id), ["srb"]);
+});
+
+test("a healthy account still wins over stale ones", () => {
+  const conns = [{ id: "a", testStatus: "unavailable" }, { id: "b", testStatus: "active" }];
+  assert.deepEqual(pick(conns).map((c) => c.id), ["b"]);
+});

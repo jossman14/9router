@@ -417,7 +417,7 @@ func TestIdleBucketEviction(t *testing.T) {
 	e.mu.RUnlock()
 	b.mu.Lock()
 	b.lastActivityAt = time.Now().Add(-IdleBucketTTL - time.Second)
-	b.windowStart = time.Now().Add(-IdleBucketTTL - time.Second)
+	b.grants = nil
 	b.mu.Unlock()
 
 	e.watchdogSweep()
@@ -523,7 +523,7 @@ func TestMassBucketEvictionReclaimsAll(t *testing.T) {
 	for _, b := range e.buckets {
 		b.mu.Lock()
 		b.lastActivityAt = time.Now().Add(-IdleBucketTTL - time.Second)
-		b.windowStart = time.Now().Add(-IdleBucketTTL - time.Second)
+		b.grants = nil
 		b.mu.Unlock()
 	}
 	e.mu.RUnlock()

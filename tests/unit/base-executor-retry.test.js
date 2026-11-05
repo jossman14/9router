@@ -145,3 +145,13 @@ describe("BaseExecutor.execute — computeRetryDelay hook veto", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("BaseExecutor.execute — noRetry (combo member)", () => {
+  it("returns the first 502 without retrying so the combo can move on", async () => {
+    const ex = makeExec({ baseUrl: "https://x/api", retry: { 502: { attempts: 3, delayMs: 0 } } });
+    fetchMock.mockResolvedValue(res(502));
+    const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds, providerOverrides: { noRetry: true } });
+    expect(out.response.status).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

@@ -7,6 +7,7 @@ import { HTTP_STATUS, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig
 import { buildAbortedResponsesTerminalBytes } from "../../utils/responsesStreamHelpers.js";
 import { buildStreamErrorBytes } from "../../utils/streamHelpers.js";
 import { extractEmbeddedBodyError } from "../../utils/error.js";
+import { peekSseError } from "./peekSseError.js";
 import { buildRequestDetail, extractRequestConfig, boundedProviderRequest, saveUsageStats, formatDoneLine } from "./requestDetail.js";
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
@@ -100,7 +101,9 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   // connection failure). Piping that through the SSE transform would emit a
   // malformed stream; return a clean 502 instead so combo falls back.
   if (upstreamContentType.includes('application/json')) {
-    const jsonBody = await providerResponse.json().catch(() => null);
+    const jsonText = await providerResponse.text().catch(() => '');
+    let jsonBody = null;
+    try { jsonBody = JSON.parse(jsonText); } catch { /* not JSON */ }
     const embeddedErr = extractEmbeddedBodyError(jsonBody);
     if (embeddedErr) {
       const status = providerResponse.status && providerResponse.status >= 400 ? providerResponse.status : HTTP_STATUS.BAD_GATEWAY;
@@ -115,7 +118,31 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
       };
     }
     // A non-error JSON body on a streaming request is unexpected; let the existing
-    // JSON-to-SSE path below handle it.
+    // JSON-to-SSE path below handle it. The body was consumed above, so hand the
+    // pipe a fresh copy — piping the read one throws "ReadableStream is locked".
+    providerResponse = new Response(jsonText, {
+      status: providerResponse.status,
+      statusText: providerResponse.statusText,
+      headers: providerResponse.headers,
+    });
+  }
+
+  // 200 + SSE whose first frame is an error (srbyte sends 503 this way): fail
+  // before anything reaches the client, so the combo moves to the next model.
+  if (!upstreamContentType.includes('application/json')) {
+    const peeked = await peekSseError(providerResponse, STREAM_STALL_TIMEOUT_MS);
+    if (peeked.error) {
+      if (log?.errorLine) log.errorLine(reqTag, "✗", `ERROR ${peeked.status} · ${provider}/${model} · error frame before output: ${peeked.error}`);
+      streamController?.handleError?.(new Error(`upstream stream error: ${peeked.error}`));
+      return {
+        success: false,
+        response: new Response(JSON.stringify({ error: { message: peeked.error } }), {
+          status: peeked.status,
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        }),
+      };
+    }
+    providerResponse = peeked.response;
   }
 
   const estimatedInputTokens = estimateInputTokens(body);

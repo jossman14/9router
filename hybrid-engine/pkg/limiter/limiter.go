@@ -24,6 +24,12 @@ const (
 	WatchdogInterval = 30 * time.Second // sweep frequency
 )
 
+// Overridable in tests.
+var (
+	nowFn          = time.Now
+	windowDuration = WindowDuration
+)
+
 type LeaseID string
 
 type waiterState uint8
@@ -46,8 +52,8 @@ type Bucket struct {
 	mu              sync.Mutex
 	scope           string
 	key             string
-	windowStart     time.Time
-	count           int
+	grants          []time.Time // RPM grants inside the sliding window, oldest first
+	wakeTimer       *time.Timer // wakes RPM-blocked waiters when the oldest grant ages out
 	rpmLast         int
 	concurrencyLast int
 	lastActivityAt  time.Time
@@ -90,28 +96,61 @@ func (e *Engine) getBucket(scope, key string) *Bucket {
 	if b, ok = e.buckets[id]; ok {
 		return b
 	}
-	now := time.Now()
 	b = &Bucket{
 		scope:          scope,
 		key:            key,
-		windowStart:    now,
-		lastActivityAt: now,
+		lastActivityAt: nowFn(),
 		activeLeases:   make(map[LeaseID]time.Time),
 	}
 	e.buckets[id] = b
 	return b
 }
 
+// roll drops grants older than the window. A sliding window, unlike a fixed
+// one, never lets 2×rpm through across a window boundary.
 func (b *Bucket) roll(now time.Time) {
-	if now.Sub(b.windowStart) >= WindowDuration {
-		b.windowStart = now
-		b.count = 0
+	i := 0
+	for i < len(b.grants) && now.Sub(b.grants[i]) >= windowDuration {
+		i++
 	}
+	if i > 0 {
+		b.grants = append(b.grants[:0], b.grants[i:]...)
+	}
+}
+
+func (b *Bucket) inWindow(now time.Time) int {
+	b.roll(now)
+	return len(b.grants)
+}
+
+// windowResetIn is how long until the oldest grant leaves the window.
+func (b *Bucket) windowResetIn(now time.Time) time.Duration {
+	if len(b.grants) == 0 {
+		return 0
+	}
+	if d := windowDuration - now.Sub(b.grants[0]); d > 0 {
+		return d
+	}
+	return 0
+}
+
+// scheduleWake arms one timer to re-pump when the oldest grant ages out, so a
+// waiter blocked only by RPM is granted without needing a release. Caller holds b.mu.
+func (b *Bucket) scheduleWake(now time.Time) {
+	if b.wakeTimer != nil || len(b.grants) == 0 {
+		return
+	}
+	b.wakeTimer = time.AfterFunc(b.windowResetIn(now)+time.Millisecond, func() {
+		b.mu.Lock()
+		b.wakeTimer = nil
+		b.pumpAt(nowFn())
+		b.mu.Unlock()
+	})
 }
 
 func (b *Bucket) grant(now time.Time, hasRPM, hasConcurrency, legacy bool) LeaseID {
 	if hasRPM {
-		b.count++
+		b.grants = append(b.grants, now)
 	}
 	var leaseID LeaseID
 	if hasConcurrency {
@@ -139,7 +178,7 @@ func (b *Bucket) pumpAt(now time.Time) {
 			b.waiters = b.waiters[1:]
 			continue
 		}
-		rpmOk := b.rpmLast <= 0 || b.count < b.rpmLast
+		rpmOk := b.rpmLast <= 0 || len(b.grants) < b.rpmLast
 		concOk := b.concurrencyLast <= 0 || len(b.activeLeases) < b.concurrencyLast
 
 		if rpmOk && concOk {
@@ -148,13 +187,16 @@ func (b *Bucket) pumpAt(now time.Time) {
 			w.state = waiterGranted
 			close(w.done)
 		} else {
+			if !rpmOk {
+				b.scheduleWake(now)
+			}
 			break
 		}
 	}
 }
 
 func (b *Bucket) pump() {
-	b.pumpAt(time.Now())
+	b.pumpAt(nowFn())
 }
 
 func (b *Bucket) resolveWaiter(w *Waiter, terminalErr error) (LeaseID, error) {
@@ -185,7 +227,7 @@ func (b *Bucket) resolveWaiter(w *Waiter, terminalErr error) (LeaseID, error) {
 func (b *Bucket) isIdle(now time.Time) bool {
 	return len(b.activeLeases) == 0 &&
 		len(b.waiters) == 0 &&
-		(now.Sub(b.windowStart) >= WindowDuration || b.count == 0) &&
+		b.inWindow(now) == 0 &&
 		now.Sub(b.lastActivityAt) >= IdleBucketTTL
 }
 
@@ -210,10 +252,10 @@ func (e *Engine) acquireLease(ctx context.Context, scope, key string, rpm, concu
 	b.rpmLast = rpm
 	b.concurrencyLast = concurrency
 
-	now := time.Now()
+	now := nowFn()
 	b.roll(now)
 
-	rpmOk := !hasRpm || b.count < rpm
+	rpmOk := !hasRpm || len(b.grants) < rpm
 	concOk := !hasConc || len(b.activeLeases) < concurrency
 
 	// Direct grant
@@ -236,6 +278,9 @@ func (e *Engine) acquireLease(ctx context.Context, scope, key string, rpm, concu
 	// Queue waiter
 	w := &Waiter{done: make(chan struct{}), state: waiterWaiting, legacy: legacy}
 	b.waiters = append(b.waiters, w)
+	if !rpmOk {
+		b.scheduleWake(now)
+	}
 	b.mu.Unlock()
 
 	timer := time.NewTimer(timeout)
@@ -282,7 +327,7 @@ func (e *Engine) Release(scope, key string, leaseIDs ...LeaseID) {
 		return
 	}
 	delete(b.activeLeases, leaseID)
-	b.lastActivityAt = time.Now()
+	b.lastActivityAt = nowFn()
 	b.pump()
 	b.mu.Unlock()
 }
@@ -308,7 +353,7 @@ func (e *Engine) Reset(scope, key string) int {
 		}
 	}
 	b.waiters = nil
-	b.lastActivityAt = time.Now()
+	b.lastActivityAt = nowFn()
 	b.mu.Unlock()
 	return cleared
 }
@@ -330,7 +375,7 @@ func (e *Engine) ResetAll() int {
 			}
 		}
 		b.waiters = nil
-		b.lastActivityAt = time.Now()
+		b.lastActivityAt = nowFn()
 		b.mu.Unlock()
 	}
 	return cleared
@@ -356,34 +401,19 @@ func (e *Engine) GetBucketDetail(scope, key string) BucketDetail {
 		return BucketDetail{}
 	}
 
-	now := time.Now()
+	now := nowFn()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	inWindow := 0
-	if now.Sub(b.windowStart) < WindowDuration {
-		inWindow = b.count
-	}
-
-	queued := 0
-	for range b.waiters {
-		queued++
-	}
-
-	resetMs := int64(0)
-	diff := WindowDuration - now.Sub(b.windowStart)
-	if diff > 0 {
-		resetMs = diff.Milliseconds()
-	}
-
+	inWindow := b.inWindow(now)
 	return BucketDetail{
-		Count:             b.count,
+		Count:             inWindow,
 		ActiveConcurrency: len(b.activeLeases),
-		Queued:            queued,
+		Queued:            len(b.waiters),
 		InWindow:          inWindow,
 		RPM:               b.rpmLast,
 		Concurrency:       b.concurrencyLast,
-		WindowResetInMs:   resetMs,
+		WindowResetInMs:   b.windowResetIn(now).Milliseconds(),
 	}
 }
 
@@ -437,15 +467,12 @@ func (e *Engine) Snapshot() Snapshot {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	now := time.Now()
+	now := nowFn()
 	snap := Snapshot{TotalBuckets: len(e.buckets)}
 
 	for _, b := range e.buckets {
 		b.mu.Lock()
-		inWindow := 0
-		if now.Sub(b.windowStart) < WindowDuration {
-			inWindow = b.count
-		}
+		inWindow := b.inWindow(now)
 		queued := len(b.waiters)
 		active := len(b.activeLeases)
 
@@ -457,11 +484,7 @@ func (e *Engine) Snapshot() Snapshot {
 		snap.TotalQueued += queued
 		snap.TotalActiveConcurrent += active
 
-		resetMs := int64(0)
-		diff := WindowDuration - now.Sub(b.windowStart)
-		if diff > 0 {
-			resetMs = diff.Milliseconds()
-		}
+		resetMs := b.windowResetIn(now).Milliseconds()
 
 		snap.Buckets = append(snap.Buckets, BucketSnapshot{
 			Scope:             b.scope,
@@ -495,7 +518,7 @@ func (e *Engine) watchdogLoop() {
 }
 
 func (e *Engine) watchdogSweep() {
-	now := time.Now()
+	now := nowFn()
 
 	// Phase 1: per-lease stale expiry (under read lock to iterate, bucket lock per entry)
 	e.mu.RLock()
