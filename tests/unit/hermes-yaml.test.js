@@ -16,6 +16,7 @@ import {
   removeEnvVar,
   has9RouterConfig,
   isCustomBlock,
+  isManagedBlock,
   parseSttBlock,
   is9RouterStt,
   buildSttBlock,
@@ -261,6 +262,14 @@ describe("hermes config.yaml helpers", () => {
       expect(isCustomBlock({ provider: "custom" })).toBe(true);
       expect(isCustomBlock({ provider: "openrouter" })).toBe(false);
       expect(isCustomBlock(null)).toBe(false);
+    });
+
+    it("treats a named provider on the same endpoint as managed for bulk apply", () => {
+      const url = "https://9router.nusawangsa.com/v1";
+      expect(isManagedBlock({ provider: "nusawangsa", base_url: url + "/" }, url)).toBe(true);
+      expect(isManagedBlock({ provider: "custom", base_url: "http://x/v1" }, url)).toBe(true);
+      expect(isManagedBlock({ provider: "openrouter", base_url: "https://openrouter.ai/api/v1" }, url)).toBe(false);
+      expect(isManagedBlock({ provider: "nusawangsa" }, url)).toBe(false);
     });
   });
 });

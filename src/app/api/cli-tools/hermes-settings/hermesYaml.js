@@ -136,6 +136,11 @@ export const has9RouterConfig = (modelCfg) => {
 // so reset/bulk logic can find them even when base_url is not localhost.
 export const isCustomBlock = (cfg) => cfg?.provider === "custom";
 
+// Bulk apply also owns a named provider (e.g. "nusawangsa") already pointing at the same endpoint.
+const trimUrl = (u) => String(u || "").trim().replace(/\/+$/, "");
+export const isManagedBlock = (cfg, baseUrl) =>
+  isCustomBlock(cfg) || (!!cfg?.base_url && !!baseUrl && trimUrl(cfg.base_url) === trimUrl(baseUrl));
+
 // ── stt: audio transcription via 9router ─────────────────────────────────────────────
 // Hermes runs voice messages / audio attachments through `stt.provider`; the "openai"
 // backend is OpenAI-SDK-shaped and honours stt.openai.base_url + stt.openai.api_key as

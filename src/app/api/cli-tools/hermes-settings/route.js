@@ -22,6 +22,7 @@ import {
   upsertEnvVar,
   has9RouterConfig,
   isCustomBlock,
+  isManagedBlock,
   parseSttBlock,
   is9RouterStt,
   upsertStt9Router,
@@ -139,6 +140,7 @@ export async function GET(request) {
 // has (models stay per-profile), and wire up profiles that have no main model yet using the
 // model chosen in this request. Profiles on another provider are reported, never rewritten.
 const applyToAllProfiles = async ({ normalizedBaseUrl, apiKey, model }) => {
+  const isOurs = (cfg) => isManagedBlock(cfg, normalizedBaseUrl);
   const profiles = await listProfiles();
   const results = [];
   for (const profile of profiles) {
@@ -147,14 +149,14 @@ const applyToAllProfiles = async ({ normalizedBaseUrl, apiKey, model }) => {
       let yaml = await readConfigYaml(home);
       const main = parseModelBlock(yaml);
 
-      if (main?.default && isCustomBlock(main)) {
+      if (main?.default && isOurs(main)) {
         yaml = upsertModelBlock(yaml, buildModelBlock(main.default, normalizedBaseUrl));
         const delegation = parseDelegationBlock(yaml);
-        if (delegation?.model && isCustomBlock(delegation)) {
+        if (delegation?.model && isOurs(delegation)) {
           yaml = upsertDelegationBlock(yaml, buildDelegationBlock(delegation.model, normalizedBaseUrl));
         }
         for (const [role, cfg] of Object.entries(parseAuxRoles(yaml))) {
-          if (cfg?.model && isCustomBlock(cfg)) {
+          if (cfg?.model && isOurs(cfg)) {
             yaml = upsertAuxRole(yaml, role, buildAuxRoleBlock(role, cfg.model, normalizedBaseUrl));
           }
         }

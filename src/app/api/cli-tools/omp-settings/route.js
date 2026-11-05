@@ -7,6 +7,7 @@ import path from "path";
 import os from "os";
 import { exec } from "child_process";
 import { promisify } from "util";
+import { removeProviderBlock } from "./ompYaml.js";
 
 const execAsync = promisify(exec);
 
@@ -109,8 +110,7 @@ export async function POST(request) {
     const providerBlock = buildOmpProviderYaml(baseUrl, resolvedKey);
 
     // Remove existing 9router provider if present
-    const regex = new RegExp(`\\s*${PROVIDER_ID}:[\\s\\S]*?(?=\\n\\s*\\w+:|$)`, "g");
-    ymlContent = ymlContent.replace(regex, "");
+    ymlContent = removeProviderBlock(ymlContent, PROVIDER_ID);
 
     if (!ymlContent.trim()) {
       ymlContent = `providers:\n${providerBlock}\n`;
@@ -163,8 +163,7 @@ export async function POST(request) {
 export async function DELETE() {
   try {
     let ymlContent = await readModelsYml();
-    const regex = new RegExp(`\\s*${PROVIDER_ID}:[\\s\\S]*?(?=\\n\\s*\\w+:|$)`, "g");
-    ymlContent = ymlContent.replace(regex, "");
+    ymlContent = removeProviderBlock(ymlContent, PROVIDER_ID);
 
     if (ymlContent.trim() === "providers:") {
       await fs.rm(getOmpModelsYmlPath(), { force: true });
