@@ -4,6 +4,7 @@
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
 import { classifyClaudeError } from "../utils/claudeCloaking.js";
+import { bufferComboStream } from "./comboBuffer.js";
 import { TRANSIENT_COOLDOWN_MS } from "../config/errorConfig.js";
 import { unavailableResponse } from "../utils/error.js";
 import { CAPABILITY_TIER, createCapabilityRanker } from "./capacityAdapter.js";
@@ -471,6 +472,7 @@ export async function handleComboChat({
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
   allowBodyReadFallback = false,
+  bufferStream = false,
 }) {
   let rotatedModels = models;
   let activeStickyModel = null;
@@ -600,7 +602,23 @@ export async function handleComboChat({
     log.info("COMBO", `Trying model ${i + 1}/${attempts.length}: ${modelStr}`);
 
     try {
-      const result = defer ? await run(body, modelStr, defer) : await run(body, modelStr);
+      let result = defer ? await run(body, modelStr, defer) : await run(body, modelStr);
+
+      // Buffer the whole answer (not the last member: nothing to fail over to).
+      const isSse = (result.headers?.get?.("content-type") || "").includes("text/event-stream");
+      if (bufferStream && result.ok && isSse && result.body && i < attempts.length - 1) {
+        const buffered = await bufferComboStream(result);
+        if (!buffered.ok) {
+          log.warn("COMBO", `Model ${modelStr} broke mid-answer (${buffered.status}): ${buffered.error} — trying next`);
+          onFailure?.(modelStr);
+          lastError = buffered.error;
+          lastStatus = buffered.status;
+          breakerRecordFailure(comboName, modelStr, buffered.status, log);
+          continue;
+        }
+        if (buffered.live) log.info("COMBO", `Model ${modelStr} still streaming after buffer limit; passing through live`);
+        result = buffered.response;
+      }
       
       // Success (2xx). A 2xx is necessary but NOT sufficient: Gemini aborts (e.g.
       // MALFORMED_FUNCTION_CALL) still return 200 and stream empty content, which would

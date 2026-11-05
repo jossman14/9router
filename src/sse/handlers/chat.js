@@ -360,6 +360,8 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
       ? (b, m) => resolveSmartChoice({ body: b, models: m, routerModel: comboCfg.routerModel, log })
       : null,
     allowBodyReadFallback: true,
+    // Hold each member's answer until complete so a mid-stream drop fails over.
+    bufferStream: settings.comboBufferStream !== false,
   });
 }
 
