@@ -130,6 +130,23 @@ describe("getUsageForProvider(ollama)", () => {
     expect(meOpts.headers["Content-Length"]).toBe("0");
   });
 
+  it("uses the native tracker for a custom Ollama Cloud connection", async () => {
+    proxyAwareFetch
+      .mockResolvedValueOnce(jsonResponse(SAMPLE_USAGE))
+      .mockResolvedValueOnce(jsonResponse(SAMPLE_ME));
+
+    const usage = await getUsageForProvider({
+      provider: "openai-compatible-chat-custom-ollama",
+      apiKey: "custom-key",
+      providerSpecificData: { baseUrl: "https://ollama.com/v1" },
+    });
+
+    expect(usage.plan).toBe("Max");
+    expect(usage.quotas["Session (5h)"].remainingPercentage).toBe(100);
+    expect(proxyAwareFetch.mock.calls[0][0]).toBe(USAGE_URL);
+    expect(proxyAwareFetch.mock.calls[0][1].headers.Authorization).toBe("Bearer custom-key");
+  });
+
   it("maps the free plan's monthly window", async () => {
     proxyAwareFetch
       .mockResolvedValueOnce(jsonResponse(SAMPLE_FREE_USAGE))

@@ -111,8 +111,11 @@ export async function getUsageForProvider(connection, proxyOptions = null, optio
     ...(projectId ? { projectId } : {}),
   };
 
-  const handler = USAGE_HANDLERS[provider] || 
-    (provider.startsWith("openai-compatible-") || provider.startsWith("custom-") ? (c) => getCustomCompatibleUsage(connection, c.proxyOptions) : null);
+  const isCustomProvider = provider.startsWith("openai-compatible-") || provider.startsWith("custom-");
+  const isOllamaCloud = isCustomProvider && /^https:\/\/ollama\.com(?:\/|$)/i.test(providerSpecificData?.baseUrl || "");
+  const handler = USAGE_HANDLERS[provider]
+    || (isOllamaCloud ? (c) => getOllamaUsage(c.apiKey, c.providerSpecificData, c.proxyOptions) : null)
+    || (isCustomProvider ? (c) => getCustomCompatibleUsage(connection, c.proxyOptions) : null);
   if (!handler) return { message: `Usage API not implemented for ${provider}` };
   return await handler({
     provider,

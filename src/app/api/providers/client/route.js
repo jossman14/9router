@@ -52,6 +52,15 @@ function isUsageEligible(connection) {
   );
 }
 
+function isCustomQuotaTracker(connection) {
+  const data = connection.providerSpecificData || {};
+  const baseUrl = String(data.baseUrl || "").toLowerCase();
+  const hasConfiguredCreditCheck =
+    data.creditCheckType && data.creditCheckType !== "none";
+
+  return hasConfiguredCreditCheck || /^https:\/\/ollama\.com(?:\/|$)/.test(baseUrl);
+}
+
 function parsePositiveInt(value, fallback) {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -92,7 +101,7 @@ export async function GET(request) {
     const allConnections = await getProviderConnections();
     const eligibleConnections = allConnections.filter(c => {
       const isCustom = c.provider?.startsWith("openai-compatible-") || c.provider?.startsWith("custom-");
-      if (scope === "native" && isCustom) return false;
+      if (scope === "native" && isCustom && !isCustomQuotaTracker(c)) return false;
       if (scope === "custom" && !isCustom) return false;
       return isUsageEligible(c);
     });
