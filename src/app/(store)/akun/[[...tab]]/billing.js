@@ -81,7 +81,7 @@ export function Overview({ me }) {
       )}
 
       {!fresh && (
-        <div className="grid items-start gap-x-6 gap-y-8 xl:grid-cols-[1.25fr_1fr]">
+        <div className="grid items-start gap-x-6 gap-y-8 xl:grid-cols-[1.25fr_1fr] [&>:only-child]:col-span-full">
           <LeftPerModel me={me} used={usage.data?.models || []} />
           <div className="flex min-w-0 flex-col gap-8">
             <section>

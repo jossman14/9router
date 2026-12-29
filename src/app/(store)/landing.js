@@ -38,7 +38,7 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
         </div>
         <Makers prices={prices} onPick={(brand) => show({ brand })} />
 
-        <div className={`${wrap} flex flex-col gap-3 empty:hidden [&>*]:mt-6`}>
+        <div id={canBuy ? undefined : "harga"} className={`${wrap} flex scroll-mt-20 flex-col gap-3 empty:hidden [&>*]:mt-6`}>
           {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
           {!canBuy && <Notice tone="info">{config.open ? "Pembelian belum dibuka. Kamu sudah bisa membuat akun." : "Pembelian sedang ditutup."}</Notice>}
         </div>
@@ -57,9 +57,10 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
 
 function Hero({ prices, start, min }) {
   const sold = kindsOf(prices).map((k) => KIND[k].toLowerCase());
+  const makers = brands(prices).filter(([name]) => name !== "Lainnya").length;
   const facts = [
     prices.length > 0 && [prices.length, "model"],
-    prices.length > 0 && [brands(prices).filter(([name]) => name !== "Lainnya").length, "pembuat model"],
+    makers > 0 && [makers, "pembuat model"],
     min > 0 && [min, "isi saldo terkecil", rp],
   ].filter(Boolean);
   return (
@@ -207,7 +208,9 @@ const USED = 0.4;
 /** What the account shows, worked out from today's rates for a package that is partly used. */
 function Remaining({ pkg, prices, user }) {
   const left = Math.round(pkg.tokenQuota * (1 - USED));
-  const rows = flagships(usableModels(prices, pkg).filter((m) => !m.isFree)).slice(0, 5).map((m) => [m.model, modelName(m), `Memotong ${packRates(m).map(times).join(" input, ")} output`, modelTokens(m, left)]);
+  const models = usableModels(prices, pkg).filter((m) => !m.isFree);
+  const known = flagships(models);
+  const rows = (known.length ? known : models).slice(0, 5).map((m) => [m.model, modelName(m), `Memotong ${packRates(m).map(times).join(" input, ")} output`, modelTokens(m, left)]);
   return (
     <section className={`${wrap} ${gap} grid items-center gap-x-16 gap-y-8 lg:grid-cols-[1fr_1.2fr]`}>
       <div className="reveal">

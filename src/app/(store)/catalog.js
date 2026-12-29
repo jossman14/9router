@@ -77,13 +77,13 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
           {kinds.length > 1 && (
             <div role="group" aria-label="Jenis model" className="seg line mt-6 flex overflow-x-auto border-b border-border">
               {kinds.map((k) => [k, match.filter((p) => p.kind === k).length]).filter(([k, n]) => n || k === kind).map(([k, n]) => (
-                <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setBrand(""); }} className="flex h-11 shrink-0 items-center gap-1.5 px-4 text-sm font-medium text-text-muted hover:text-text-main">{KIND[k]} <span className="tabular-nums opacity-70">{n}</span></button>
+                <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setBrand(""); }} className="flex h-11 shrink-0 items-center gap-1.5 px-4 text-sm font-medium text-text-muted hover:text-text-main">{KIND[k]} <span className="tabular-nums">{n}</span></button>
               ))}
             </div>
           )}
-          {(prices.length > 8 || list.length > 2) && (
+          {(prices.length > 8 || startQuery || list.length > 2) && (
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-              {prices.length > 8 && <div className="sm:w-80"><SearchField label="Cari model" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
+              {(prices.length > 8 || startQuery) && <div className="sm:w-80"><SearchField label="Cari model" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
               {list.length > 2 && <select aria-label="Saring menurut pembuat model" className={`${field} sm:max-w-56`} value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">Semua pembuat</option>{list.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}</select>}
             </div>
           )}
