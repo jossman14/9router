@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
 import { textSamples } from "../samples";
-import { amount as amountOf, api, Copy, field, Icon, KIND, Meter, Notice, panel, rp, StoreHeader, tok, useAction } from "../ui";
+import { amount as amountOf, api, Art, Copy, field, Icon, KIND, Meter, Notice, panel, rp, StoreHeader, tok, useAction } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
 const LINKS = [["#paket", "Paket"], ["#katalog", "Harga model"], ["#pakai", "Cara pakai"], ["#tanya", "Tanya jawab"]];
@@ -24,10 +24,10 @@ export default function Shop({ packages, prices, loggedIn, config, origin }) {
     <>
       <StoreHeader name={config.storeName} user={loggedIn} links={LINKS} />
       <main>
-        <section className="bg-primary text-on-primary">
-          <div className={`${wrap} grid gap-10 py-12 lg:grid-cols-[1.15fr_1fr] lg:items-center lg:py-20`}>
-            <div>
-              <h1 className="text-[clamp(2.75rem,8vw,5.5rem)] leading-[.95]">Token AI, prabayar.</h1>
+        <section className="overflow-hidden bg-primary pb-28 text-on-primary sm:pb-36">
+          <div className={`${wrap} grid lg:grid-cols-[1.1fr_1fr] lg:items-center`}>
+            <div className="rise pt-12 lg:py-20">
+              <h1 className="text-[clamp(3rem,8.4vw,6.25rem)] leading-[.92]">Token AI, prabayar.</h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed sm:text-xl">
                 Seperti token listrik: isi dulu, pakai lewat satu kunci API, berhenti saat habis. Tidak ada tagihan di akhir bulan.
               </p>
@@ -36,10 +36,13 @@ export default function Shop({ packages, prices, loggedIn, config, origin }) {
                 <a href="#pakai" className="flex h-12 items-center rounded-lg px-4 font-semibold underline underline-offset-4">Cara pakainya</a>
               </div>
             </div>
-            <TopupMeter min={config.minTopupIdr} prices={prices} autoPay={config.autoPay} busy={busy && pending === "topup"} disabled={busy || closed}
-              onBuy={(amountIdr) => order("topup", { kind: "topup", amountIdr })} />
+            <Art name="hero" size={640} eager className="plug-in mx-auto w-[min(88%,26rem)] lg:w-full" />
           </div>
         </section>
+        <div className={`${wrap} relative -mt-20 sm:-mt-28`}>
+          <TopupMeter min={config.minTopupIdr} prices={prices} autoPay={config.autoPay} busy={busy && pending === "topup"} disabled={busy || closed}
+            onBuy={(amountIdr) => order("topup", { kind: "topup", amountIdr })} />
+        </div>
 
         <div className={`${wrap} flex flex-col gap-3 empty:hidden [&>*]:mt-6`}>
           {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
@@ -51,6 +54,16 @@ export default function Shop({ packages, prices, loggedIn, config, origin }) {
         <Catalog prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} py-14`} />
         <HowTo origin={origin} model={prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} />
         <Questions autoPay={config.autoPay} />
+        <section className={`${wrap} pb-16`}>
+          <div className="grid items-center overflow-hidden rounded-3xl bg-primary px-6 pt-10 text-on-primary sm:px-12 md:grid-cols-[1.2fr_1fr] md:pt-0">
+            <div className="md:py-14">
+              <h2 className="text-4xl leading-none sm:text-6xl">Isi, colok, jalan.</h2>
+              <p className="mt-4 max-w-md text-lg">Buat akun, isi mulai {rp(config.minTopupIdr)}, lalu tempel kuncinya di aplikasimu.</p>
+              <Link href={loggedIn ? "/akun/kunci" : "/daftar"} className="mt-7 inline-flex h-12 items-center rounded-xl bg-on-primary px-6 font-semibold text-primary hover:opacity-90">{loggedIn ? "Buat kunci API" : "Buat akun"}</Link>
+            </div>
+            <Art name="colok" size={420} className="mx-auto w-72 md:w-full md:max-w-sm" />
+          </div>
+        </section>
       </main>
       <footer className="border-t border-border">
         <div className={`${wrap} flex flex-wrap items-center gap-x-6 gap-y-1 py-8 text-sm text-text-muted`}>
@@ -69,12 +82,13 @@ function TopupMeter({ min, prices, autoPay, busy, disabled, onBuy }) {
   const amount = Number(value) || 0;
   const models = prices.filter((p) => p.kind === "text" && !p.isFree && p.inputIdr + p.outputIdr > 0).slice(0, 3);
   return (
-    <form className="ink rounded-2xl p-5 sm:p-7" onSubmit={(e) => { e.preventDefault(); onBuy(amount); }}>
+    <form className="ink grid gap-x-12 rounded-3xl p-5 sm:p-8 lg:grid-cols-[1.15fr_1fr]" onSubmit={(e) => { e.preventDefault(); onBuy(amount); }}>
+      <div>
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-lg">Isi saldo</h2>
         <p className="text-sm text-text-muted">Tidak kedaluwarsa</p>
       </div>
-      <p className="readout mt-4 text-[clamp(2.5rem,7vw,3.75rem)] leading-none text-primary" aria-live="polite">{rp(amount)}</p>
+      <p className="readout mt-4 text-[clamp(2.75rem,8vw,5rem)] leading-none text-primary" aria-live="polite">{rp(amount)}</p>
       <Meter left={amount} total={TOPUPS.at(-1)} label={`Isi saldo ${rp(amount)}`} className="mt-5" />
       <div className="mt-5 grid grid-cols-3 gap-2">
         {TOPUPS.filter((n) => n >= min).map((n) => (
@@ -84,19 +98,25 @@ function TopupMeter({ min, prices, autoPay, busy, disabled, onBuy }) {
           </button>
         ))}
       </div>
+      </div>
+      <div className="flex flex-col justify-between lg:border-l lg:border-border lg:pl-12">
       {models.length > 0 ? (
-        <dl className="mt-5 border-t border-border pt-4 text-sm">
+        <dl className="mt-6 text-sm lg:mt-0">
+          <p className="pb-2 font-semibold">Kira-kira dapat</p>
           {models.map((m) => (
             <div key={m.model} className="flex justify-between gap-4 py-1"><dt className="truncate text-text-muted">{m.label || m.model}</dt><dd className="shrink-0 font-semibold tabular-nums">±{tok((amount * 4e6) / (3 * m.inputIdr + m.outputIdr))} token</dd></div>
           ))}
           <p className="mt-2 text-xs text-text-muted">Perkiraan untuk 3 token input per 1 token output.</p>
         </dl>
-      ) : <p className="mt-5 border-t border-border pt-4 text-sm text-text-muted">Saldo dipotong sesuai harga model yang kamu pakai.</p>}
-      <div className="mt-5 flex gap-2">
+      ) : <p className="mt-6 text-sm text-text-muted lg:mt-0">Saldo dipotong sesuai harga model yang kamu pakai.</p>}
+      <div className="mt-6">
+      <div className="flex gap-2">
         <input aria-label="Nominal lain dalam rupiah" className={field} type="number" inputMode="numeric" min={min} step="1000" required value={value} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" size="lg" loading={busy} disabled={disabled}>Isi saldo</Button>
       </div>
       {autoPay && <p className="mt-3 text-sm text-text-muted">Bayar dengan QRIS. Saldo masuk otomatis.</p>}
+      </div>
+      </div>
     </form>
   );
 }
@@ -140,7 +160,7 @@ function Voucher({ pkg, busy, disabled, onBuy }) {
   const [qty, setQty] = useState(1);
   const step = "grid size-11 place-items-center rounded-lg border border-border hover:bg-surface-2 disabled:opacity-40";
   return (
-    <li className={`${panel} flex flex-col rounded-2xl`}>
+    <li className={`${panel} flex flex-col rounded-3xl`}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-5 sm:p-7">
         <div>
           <h3 className="text-base font-semibold text-text-muted">{pkg.name}</h3>

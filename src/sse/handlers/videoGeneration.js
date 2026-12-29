@@ -8,7 +8,7 @@ import {
 import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLimitGate.js";
 import { getSettings, getProviderConnectionById } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
-import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccessResolved, hideUpstreamError } from "../services/keyAccess.js";
 import { finishVideoPoll, isCustomerMistake, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { getVideoJob } from "@/lib/store/billing.js";
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
@@ -308,7 +308,7 @@ async function doHandleVideoGet(request, requestId) {
       credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
     );
   }
-  return result.response;
+  return hideUpstreamError(access, result.response);
 }
 
 export const handleVideoCreate = withWorkerRefusal(doHandleVideoCreate);

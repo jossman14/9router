@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { shouldUseSecureCookie } from "@/lib/auth/dashboardSession";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
-import { dispatch, json } from "@/lib/store/http";
+import { dispatch, json, readText } from "@/lib/store/http";
 import { getStoreConfig, manualPay, StoreError } from "@/lib/store/config";
 import * as accounts from "@/lib/store/accounts";
 import { gatewayOn, qrPng, validSignature } from "@/lib/store/gateway";
@@ -13,6 +13,9 @@ import * as tickets from "@/lib/store/tickets";
 export const dynamic = "force-dynamic";
 
 const SIGNUPS_PER_HOUR = 5;
+const SIGNUPS_TOTAL_HOUR = 60; // holds even when the IP is spoofed
+const PASSWORDS_PER_HOUR = 10;
+const MESSAGES_PER_HOUR = 30;
 const REDEEMS_PER_HOUR = 20;
 const NEW_KEYS_PER_HOUR = 20;
 const LOGINS_PER_IP_HOUR = 60;
@@ -22,6 +25,7 @@ const MAILS_PER_ADDRESS_HOUR = 3;
 const MAIL_REQUESTS_PER_IP_HOUR = 10;
 const MAX_WEBHOOK = 20_000;
 const hits = new Map(); // bucket → timestamps in the last hour
+const knownSignIns = new Set(); // "ip|email" that got in since the last restart
 
 // ponytail: in-memory, so a restart resets it; same trade-off as loginLimiter.
 function limitPerHour(bucket, max) {
@@ -57,6 +61,7 @@ const publicRoutes = {
   },
   "POST register": async ({ request, body }) => {
     limitPerHour(`signup:${clientIp(request)}`, SIGNUPS_PER_HOUR);
+    limitPerHour("signup", SIGNUPS_TOTAL_HOUR);
     const user = await accounts.registerUser(body);
     try {
       limitPerHour(`mail:${user.email}`, MAILS_PER_ADDRESS_HOUR);
@@ -71,10 +76,13 @@ const publicRoutes = {
     const lock = checkLock(bucket);
     if (lock.locked) throw new StoreError(`Terlalu banyak percobaan. Coba lagi dalam ${lock.retryAfter} detik.`, 429);
     limitPerHour(`login:${ip}`, LOGINS_PER_IP_HOUR);
-    limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
+    // Someone else's failed guesses must not keep the owner out where they signed in before.
+    if (!knownSignIns.has(`${ip}|${email}`)) limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
     recordFail(bucket); // before the slow hash, so parallel guesses all count
     const { user, tokenVersion } = await accounts.loginUser(email, body.password);
     recordSuccess(bucket);
+    if (knownSignIns.size > 5000) knownSignIns.clear();
+    if (ip !== "unknown") knownSignIns.add(`${ip}|${email}`);
     return signIn(request, user, tokenVersion);
   },
   "POST verify": ({ request, body }) => {
@@ -102,7 +110,7 @@ function needVerified(user) {
 
 const privateRoutes = {
   "POST verify/send": ({ user }) => {
-    limitPerHour(`mail:${user.email}`, MAILS_PER_ADDRESS_HOUR);
+    limitPerHour(`verify-mail:${user.id}`, MAILS_PER_ADDRESS_HOUR); // apart from "forgot", which strangers can use up
     accounts.sendVerification(user);
   },
   "GET me": async ({ user }) => {
@@ -113,6 +121,7 @@ const privateRoutes = {
   },
   "PATCH me": ({ user, body }) => accounts.setName(user.id, body.name),
   "POST password": async ({ request, user, body }) => {
+    limitPerHour(`password:${user.id}`, PASSWORDS_PER_HOUR);
     return signIn(request, user, await accounts.setPassword(user.id, body.password, String(body.currentPassword ?? "")));
   },
   "GET keys": async ({ user }) => ({ keys: await accounts.listKeys(user.id) }),
@@ -152,15 +161,21 @@ const privateRoutes = {
     return { code: await orders.createGift(user.id, body.amountIdr) };
   },
   "GET tickets": async ({ user }) => ({ tickets: await tickets.listTickets(user.id) }),
-  "POST tickets": ({ user, body }) => tickets.createTicket(user.id, body),
+  "POST tickets": ({ user, body }) => {
+    limitPerHour(`ticket:${user.id}`, MESSAGES_PER_HOUR);
+    return tickets.createTicket(user.id, body);
+  },
   "GET tickets/:id": ({ user, id }) => tickets.getTicket(id, user.id),
-  "POST tickets/:id": ({ user, id, body }) => tickets.replyTicket(id, body.body, user.id),
+  "POST tickets/:id": ({ user, id, body }) => {
+    limitPerHour(`ticket:${user.id}`, MESSAGES_PER_HOUR);
+    return tickets.replyTicket(id, body.body, user.id);
+  },
 };
 
 /** Payment gateway callback. The signature lets it in; the gateway's own record decides. */
 async function paymentWebhook(request) {
-  const raw = await request.text();
-  if (raw.length > MAX_WEBHOOK || !validSignature(raw, request.headers.get("x-gateway-signature"))) return json({ error: "Tanda tangan tidak valid" }, 401);
+  const raw = await readText(request, MAX_WEBHOOK).catch(() => "");
+  if (!raw || !validSignature(raw, request.headers.get("x-gateway-signature"))) return json({ error: "Tanda tangan tidak valid" }, 401);
   try {
     const { invoice } = JSON.parse(raw);
     await orders.settleFromGateway(String(invoice?.order_id || ""));

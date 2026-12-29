@@ -22,7 +22,7 @@ export ENABLE_GO_HYBRID="${ENABLE_GO_HYBRID:-true}"
 # unready workers). Default false: fail-closed unless the operator opts in.
 export CONTROL_FALLBACK="${CONTROL_FALLBACK:-false}"
 export DATA_DIR="${DATA_DIR:-/app/data}"
-export APP_NAME="${APP_NAME:-Jossman}"
+export APP_NAME="${APP_NAME:-Setrum}"
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=512}"
 WORKER_ROLE="${WORKER_ROLE:-control}"
 API_WORKERS="${API_WORKERS:-1}"

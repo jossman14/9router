@@ -13,6 +13,7 @@ const MAX_PENDING = 5;
 const MAX_QTY = 20;
 const MAX_TOPUP_IDR = 50_000_000;
 const UNIQUE_SUFFIX_MAX = 499;
+const MAX_REFERRAL_IDR = 100_000; // per referred person; two accounts of one person should not make it a standing discount
 const nowIso = () => new Date().toISOString();
 const rupiah = (n) => `Rp${Number(n).toLocaleString("id-ID")}`;
 
@@ -85,8 +86,8 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
     }
 
     const insert = (status, payAmount, paidAt) => db.run(
-      `INSERT INTO orders(id, userId, tier, status, kind, method, packageId, packageName, qty, amountIdr, payAmount, paidAt, createdBy, createdAt, updatedAt) VALUES(?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'customer', ?, ?)`,
-      [id, userId, status, kind, method, pkg?.id || null, pkg?.name || "Isi saldo", count, base, payAmount, paidAt, at, at]
+      `INSERT INTO orders(id, userId, tier, status, kind, method, packageId, packageName, terms, qty, amountIdr, payAmount, paidAt, createdBy, createdAt, updatedAt) VALUES(?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'customer', ?, ?)`,
+      [id, userId, status, kind, method, pkg?.id || null, pkg?.name || "Isi saldo", pkg && JSON.stringify(pkg), count, base, payAmount, paidAt, at, at]
     );
 
     if (method === "balance") {
@@ -170,7 +171,7 @@ export async function listOrders({ userId, status, limit = 100 } = {}) {
   return db.all(
     `SELECT o.*, u.email, u.name AS userName FROM orders o LEFT JOIN users u ON u.id = o.userId
      ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY o.createdAt DESC LIMIT ?`, [...params, limit])
-    .map((o) => ({ ...o, payLeftSec: o.gatewayExpiresAt ? Math.max(0, Math.round((Date.parse(o.gatewayExpiresAt) - Date.now()) / 1000)) : null }));
+    .map(({ terms, ...o }) => ({ ...o, payLeftSec: o.gatewayExpiresAt ? Math.max(0, Math.round((Date.parse(o.gatewayExpiresAt) - Date.now()) / 1000)) : null }));
 }
 
 export async function claimOrder(userId, id, note) {
@@ -204,14 +205,15 @@ async function completeOrder(id, from) {
     if (o.kind === "topup") {
       postLedger(db, { userId: o.userId, kind: "topup", refId: id, amountMicro: paid * MICRO, note: "Isi saldo" });
     } else {
-      const pkg = db.get(`SELECT * FROM packages WHERE id = ?`, [o.packageId]);
+      // What was on sale when they ordered, even if the package has changed since.
+      const pkg = o.terms ? JSON.parse(o.terms) : db.get(`SELECT * FROM packages WHERE id = ?`, [o.packageId]);
       if (!pkg) throw new StoreError("Paket pesanan ini sudah dihapus", 409);
       grantPackage(db, { userId: o.userId, pkg, qty: o.qty || 1, orderId: id });
     }
     const { referredBy } = db.get(`SELECT referredBy FROM users WHERE id = ?`, [o.userId]) || {};
     // refId is the referred customer, so a referrer earns once per person.
     if (referredBy && cfg.referralPct && !db.get(`SELECT id FROM storeLedger WHERE kind = 'referral' AND refId = ?`, [o.userId])) {
-      postLedger(db, { userId: referredBy, kind: "referral", refId: o.userId, amountMicro: Math.round((paid * MICRO * cfg.referralPct) / 100), note: "Bonus referral" });
+      postLedger(db, { userId: referredBy, kind: "referral", refId: o.userId, amountMicro: Math.min(MAX_REFERRAL_IDR * MICRO, Math.round((paid * MICRO * cfg.referralPct) / 100)), note: "Bonus referral" });
     }
   });
   return getOrder(id);

@@ -67,7 +67,7 @@ export default function UsageCheckPage() {
   const [liveConcurrency, setLiveConcurrency] = useState(null);
   const [liveActive, setLiveActive] = useState(true);
   const [lastLivePing, setLastLivePing] = useState(null);
-  const [appName, setAppName] = useState("Jossman");
+  const [appName, setAppName] = useState("Setrum");
 
   useEffect(() => {
     fetch("/api/auth/status")
@@ -159,7 +159,7 @@ export default function UsageCheckPage() {
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2 self-start">
             <span className="rounded-md border-2 border-black dark:border-white bg-yellow-400 text-black px-2.5 py-0.5 text-xs font-black uppercase tracking-wider shadow-[2px_2px_0px_#000] dark:shadow-[2px_2px_0px_#fff]">
-              {appName || "Jossman"}
+              {appName || "Setrum"}
             </span>
             <span aria-label="Self-service portal" className="rounded-md border-2 border-black dark:border-white bg-cyan-400 text-black px-2 py-0.5 text-[11px] font-black uppercase tracking-wide shadow-[2px_2px_0px_#000] dark:shadow-[2px_2px_0px_#fff]">
               Self-Service Portal
@@ -493,7 +493,7 @@ export default function UsageCheckPage() {
 
         {/* Footer */}
         <div className="text-center text-xs font-bold text-neutral-600 dark:text-neutral-400 pt-2">
-          {appName || "Jossman"} 9Router Gateway
+          {appName || "Setrum"} 9Router Gateway
         </div>
       </div>
     </div>

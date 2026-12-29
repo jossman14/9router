@@ -4,20 +4,17 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { api, field, Field, Loading, Logo, Meter, Notice, useAction, useApi } from "./ui";
+import { api, Art, field, Field, Loading, Logo, Notice, useAction, useApi } from "./ui";
 
 export function AuthFrame({ title, children, foot }) {
   const { data } = useApi("store/info");
-  const name = data?.config.storeName || "Jossman";
+  const name = data?.config.storeName || "Setrum";
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1fr_1.1fr]">
-      <aside className="hidden flex-col justify-between bg-primary p-12 text-on-primary lg:flex">
-        <p className="wide text-xl">{name}</p>
-        <p className="wide max-w-md text-5xl leading-[1.02]">Bayar di muka. Pakai sampai habis. Tanpa tagihan.</p>
-        <div className="ink max-w-sm rounded-2xl p-5">
-          <p className="text-sm text-text-muted">Meteranmu menunggu diisi</p>
-          <Meter left={0} total={1} label="Meteran kosong" className="mt-3" />
-        </div>
+      <aside className="hidden flex-col justify-between overflow-hidden bg-primary p-12 text-on-primary lg:flex">
+        <Logo name={name} />
+        <Art name="colok" size={480} eager className="plug-in mx-auto w-full max-w-md" />
+        <p className="wide max-w-lg text-5xl leading-[1.02]">Bayar di muka. Pakai sampai habis.</p>
       </aside>
       <main className="mx-auto flex w-full max-w-md flex-col justify-center px-5 py-10">
         <div className="mb-8 lg:hidden"><Logo name={name} /></div>
@@ -84,6 +81,7 @@ export function Verify() {
     <AuthFrame title="Verifikasi email">
       {!state ? <Loading what="hasil verifikasi" /> : state === "ok" ? (
         <>
+          <Art name="lunas" size={200} />
           <p role="status">Emailmu sudah terverifikasi. Kamu bisa membeli token dan membuat kunci API.</p>
           <Link href="/akun" className="flex h-11 items-center justify-center rounded-lg bg-primary font-semibold text-on-primary hover:bg-primary-hover">Buka akun</Link>
         </>

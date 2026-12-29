@@ -28,7 +28,7 @@ export async function GET() {
     const loginMethod = session?.saml ? "SAML" : session?.oidc ? "OIDC" : "Password";
 
     return NextResponse.json({
-      appName: settings.appName || "Jossman",
+      appName: settings.appName || "Setrum",
       requireLogin,
       authMode,
       ssoType,
@@ -37,6 +37,7 @@ export async function GET() {
       samlConfigured: isSamlConfigured(settings),
       samlLoginLabel: (settings.samlLoginLabel || "Sign in with SAML SSO").trim() || "Sign in with SAML SSO",
       hasPassword: !!settings.password,
+      adminEmail: !!settings.adminEmail, // whether to ask for it, not the address
       displayName,
       loginMethod,
       authenticated: !!session,

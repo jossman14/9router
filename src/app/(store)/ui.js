@@ -126,10 +126,27 @@ export function Meter({ left, total, label, className, thin }) {
   );
 }
 
-export function Logo({ name, href = "/beli" }) {
+/** Product renders in public/toko, drawn by Codex. Decorative, so no alt text. */
+export function Art({ name, size, className, eager }) {
+  // eslint-disable-next-line @next/next/no-img-element -- already sized and compressed
+  return <img src={`/toko/${name}.webp`} alt="" width={size} height={size} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} className={cn("h-auto max-w-full object-contain", className)} />;
+}
+
+/** Why a list is empty and the one thing that fills it. */
+export function Empty({ art, title, children }) {
+  return (
+    <div className={`${panel} flex flex-col items-center rounded-3xl px-6 py-10 text-center`}>
+      <Art name={art} size={220} />
+      <p className="wide mt-4 text-xl">{title}</p>
+      <div className="mt-2 flex max-w-sm flex-col items-center gap-5 text-text-muted">{children}</div>
+    </div>
+  );
+}
+
+export function Logo({ name, href = "/" }) {
   return (
     <Link href={href} className="wide flex h-11 items-center gap-2.5 text-lg">
-      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="#ffcb05" /><path d="M7 8v10M11 8v10M15 8v10" stroke="#17181c" strokeWidth="2.6" /><path d="M19 8v10" stroke="#17181c" strokeWidth="2.6" opacity=".25" /></svg>
+      <img src="/favicon.svg" alt="" width="32" height="32" />
       {name}
     </Link>
   );

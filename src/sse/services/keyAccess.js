@@ -169,6 +169,44 @@ async function storeKeyContext(request, record, denied) {
   return ctx;
 }
 
+// Tools the customer runs. Anything else (web search, code interpreter, MCP…) runs at the
+// provider and is billed there per use, which a token price does not cover.
+const CLIENT_TOOL = /^(function|custom|namespace|local_shell|apply_patch|(bash|text_editor|computer|memory)_\w+)$/;
+const COSTLY_FIELDS = ["service_tier", "speed", "container", "mcp_servers", "background", "plugins", "web_search_options", "provider",
+  "models", "route", "n", "modalities", "audio", "image_config", "contents", "request"];
+const TOOL_CHOICE = /^(function|custom|tool|any|auto|none|required)$/;
+
+const clientTools = (tools) => tools.flatMap((t) => {
+  if (!t || typeof t !== "object") return [];
+  if (t.type === undefined ? !(t.name || t.function) : !CLIENT_TOOL.test(String(t.type))) return [];
+  return Array.isArray(t.tools) ? [{ ...t, tools: clientTools(t.tools) }] : [t];
+});
+
+/** Drops, in place, what would cost the provider account more than the tokens the customer pays for. */
+export function limitStoreRequest(body) {
+  for (const k of COSTLY_FIELDS) delete body[k];
+  if (body.tools !== undefined) body.tools = Array.isArray(body.tools) ? clientTools(body.tools) : [];
+  const choice = body.tool_choice;
+  if (body.tools?.length === 0) delete body.tools;
+  if (!body.tools || (choice && typeof choice === "object" && !TOOL_CHOICE.test(String(choice.type)))) delete body.tool_choice;
+}
+
+/** Provider errors name the provider, the account and its limits. A customer gets the reason only when their own request was wrong. */
+export async function hideUpstreamError(ctx, response) {
+  if (!ctx?.store || !response || response.ok) return response;
+  const retry = response.headers.get("retry-after");
+  const headers = retry ? { "retry-after": retry } : null;
+  if ([400, 413, 422].includes(response.status)) {
+    const messageOf = (json) => { try { return JSON.parse(json)?.error?.message; } catch { return undefined; } };
+    const outer = String(messageOf(await response.clone().text()) || "");
+    const message = String(messageOf(outer) || outer).replace(/^(\s*\[[^\]]*\]:?)+\s*/, "").slice(0, 500);
+    if (message && !/provider|credential|account|api.?key|quota|billing/i.test(message)) return errorResponse(response.status, message, headers);
+    return errorResponse(response.status, "Permintaan ditolak penyedia model. Periksa isi dan parameternya.", headers);
+  }
+  const busy = response.status === 429 || response.status === 503;
+  return errorResponse(busy ? response.status : 502, busy ? "Model sedang penuh. Coba lagi sebentar." : "Model sedang bermasalah. Coba lagi atau pilih model lain.", headers);
+}
+
 // Resolve the allow list once per request: combo names, resolved model ids,
 // and resolved provider ids (for provider-as-model kinds).
 async function getAllowSets(ctx) {

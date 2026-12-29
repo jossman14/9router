@@ -3,6 +3,7 @@ import { getAdapter } from "../db/driver.js";
 import { StoreError } from "./config.js";
 
 const MAX_OPEN = 5;
+const MAX_MESSAGES = 200;
 const nowIso = () => new Date().toISOString();
 
 function text(value, max, label) {
@@ -47,6 +48,7 @@ export async function replyTicket(id, body, userId = null) {
   await getTicket(id, userId);
   const db = await getAdapter();
   db.transaction(() => {
+    if (userId && db.get(`SELECT COUNT(*) AS n FROM storeMessages WHERE ticketId = ?`, [id]).n >= MAX_MESSAGES) throw new StoreError("Tiket ini sudah penuh. Buat tiket baru.");
     addMessage(db, id, !userId, message);
     db.run(`UPDATE storeTickets SET status = ?, updatedAt = ? WHERE id = ?`, [userId ? "open" : "answered", nowIso(), id]);
   });

@@ -10,7 +10,21 @@ import {
   originOf,
 } from "./lib/mimoLoginSession";
 
+// After a move to a new address: pages follow, while apps that call the API on the old one keep working.
+const API_PATH = /^\/(api|v1|v1beta|v2|codex|responses|nosaver)(\/|$)/;
+export function movedTo(request) {
+  const { OLD_PUBLIC_HOST, BASE_URL } = process.env;
+  if (!OLD_PUBLIC_HOST || !BASE_URL || request.method !== "GET") return null;
+  const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
+  const { pathname, search } = new URL(request.url);
+  if (host !== OLD_PUBLIC_HOST.toLowerCase() || API_PATH.test(pathname)) return null;
+  if (!request.headers.get("accept")?.includes("text/html")) return null;
+  return `${BASE_URL.replace(/\/$/, "")}${pathname}${search}`;
+}
+
 export default async function proxy(request) {
+  const moved = movedTo(request);
+  if (moved) return Response.redirect(moved, 308);
   // Xiaomi account session-login proxy (src/lib/mimoLoginSession.js).
   // Session state (region + accumulated cookie jar) travels in the httpOnly
   // 9r_mimo_login cookie — route handlers and this proxy run in separate

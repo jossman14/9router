@@ -89,12 +89,53 @@ export async function getStoreAllowance(userId) {
   };
 }
 
+// Text requests still running, per customer. In memory: one process serves all customer
+// keys (multicore mode refuses them), and a restart ends the requests too.
+const holds = (globalThis.__storeHolds ??= new Map()); // userId → Map(id → hold)
+const HOLD_MS = 15 * 60_000;
+const DEFAULT_OUTPUT_TOKENS = 8192;
+const MAX_HELD_OUTPUT_TOKENS = 32_000;
+const MIN_OUTPUT_TOKENS = 1024;
+
+/**
+ * Set aside what a text request is expected to cost, on top of the customer's requests
+ * that are still running. `maxOutput` is what they can afford (null = no need to cap).
+ * The real charge still follows from the reported tokens.
+ */
+export async function holdText({ userId, model, input, output }) {
+  const db = await getAdapter();
+  const price = db.get(`SELECT * FROM storePrices WHERE model = ?`, [model]);
+  if (!price || price.isFree) return { ok: true, maxOutput: null, release() {} };
+  const mine = holds.get(userId) || new Map();
+  for (const [id, h] of mine) if (h.until < Date.now()) mine.delete(id);
+
+  let tokens = activeSubs(db, userId).filter((s) => covers(s, model, "text")).reduce((n, s) => n + s.available, 0);
+  let micro = Math.max(0, Number(db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [userId])?.balanceMicro) || 0);
+  const take = (count, rate) => {
+    const fromPackage = Math.min(tokens, count);
+    tokens -= fromPackage;
+    micro -= (count - fromPackage) * rate;
+  };
+  for (const h of mine.values()) { take(h.input, h.inputIdr); take(h.output, h.outputIdr); }
+  // An unpriced model is paid by packages only.
+  if (price.inputIdr + price.outputIdr <= 0) micro = 0;
+  take(input, price.inputIdr);
+  const affordable = micro < 0 ? 0 : tokens + (price.outputIdr > 0 ? Math.floor(micro / price.outputIdr) : micro > 0 ? MAX_HELD_OUTPUT_TOKENS : 0);
+  if (micro < 0 || affordable <= 0) return { ok: false };
+
+  const wanted = output || DEFAULT_OUTPUT_TOKENS;
+  const maxOutput = affordable < (output || MAX_HELD_OUTPUT_TOKENS) ? Math.max(MIN_OUTPUT_TOKENS, affordable) : null;
+  const id = crypto.randomUUID();
+  mine.set(id, { input, output: Math.min(wanted, maxOutput ?? wanted, MAX_HELD_OUTPUT_TOKENS), inputIdr: price.inputIdr, outputIdr: price.outputIdr, until: Date.now() + HOLD_MS });
+  holds.set(userId, mine);
+  return { ok: true, maxOutput, release() { mine.delete(id); if (!mine.size && holds.get(userId) === mine) holds.delete(userId); } };
+}
+
 /**
  * Charge one finished request. Synchronous and called inside saveRequestUsage's
  * transaction. No-op for keys that were not sold to a customer.
- * ponytail: the gate checks before and this charges after, so parallel requests can
- * overrun by what they were already running; the debt stays on the balance and blocks
- * the next request. Reserve up front if that overrun ever costs real money.
+ * holdText estimated this cost beforehand; if the real one is higher, the debt stays
+ * on the balance and blocks the next request.
  */
 export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTokens, at }) {
   if (!apiKey) return;

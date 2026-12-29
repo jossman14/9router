@@ -1,6 +1,7 @@
 // Images and videos bought with a customer key: one paid unit per request, reserved
 // before the provider is called and given back when nothing is delivered.
 import { errorResponse } from "open-sse/utils/error.js";
+import { hideUpstreamError } from "./keyAccess.js";
 import { refundMedia, reserveMedia, saveVideoJob, settleVideoJob } from "@/lib/store/billing.js";
 
 // Only fields that cannot raise the cost of a unit or make this server fetch a URL.
@@ -10,6 +11,10 @@ const FIELDS = {
 };
 
 const VALUE = /^[\w:.-]{1,20}$/; // "1024x1024", "16:9", "b64_json"
+
+// One price per image, so a larger one must not cost more at the provider.
+const MAX_IMAGE_SIDE = 1536;
+const sizeAllowed = (size) => size === "auto" || (/^\d{2,4}x\d{2,4}$/.test(size) && size.split("x").every((n) => Number(n) <= MAX_IMAGE_SIDE));
 
 /** The provider rejected the input, not the account. Locking the account for it would let one customer stop everyone. */
 export const isCustomerMistake = (status) => [400, 413, 422].includes(status);
@@ -23,6 +28,7 @@ export function storeMediaBody(ctx, kind, body) {
   const out = pick(body, kind);
   const bad = FIELDS[kind].slice(2).find((k) => out[k] !== undefined && !VALUE.test(String(out[k])));
   if (bad) return { error: errorResponse(400, `Nilai ${bad} tidak dikenal.`) };
+  if (kind === "image" && out.size !== undefined && !sizeAllowed(String(out.size))) return { error: errorResponse(400, `size harus "auto" atau paling besar ${MAX_IMAGE_SIDE}x${MAX_IMAGE_SIDE}.`) };
   if (kind === "video") {
     const { maxSeconds } = ctx.store.find((m) => m.model === body.model);
     const seconds = Number(body.duration ?? body.seconds ?? maxSeconds);
@@ -39,7 +45,7 @@ export async function withReservedUnit(ctx, kind, model, send) {
   let delivered = false;
   try {
     const response = await send();
-    const result = !response.ok ? response
+    const result = !response.ok ? await hideUpstreamError(ctx, response)
       : kind === "video" ? await registerVideo(ctx, usageId, response)
         : await hasImage(response) ? response : errorResponse(502, "Penyedia tidak menghasilkan gambar. Kamu tidak dipotong.");
     delivered = result.ok;

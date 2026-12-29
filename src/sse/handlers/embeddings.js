@@ -9,7 +9,9 @@ import { withWorkerRefusal } from "@/lib/db/providerEligibility.js";
 import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLimitGate.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
-import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccessResolved, hideUpstreamError } from "../services/keyAccess.js";
+import { holdRequest } from "../services/storeText.js";
+import { isCustomerMistake } from "../services/storeMedia.js";
 import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
@@ -119,7 +121,18 @@ async function doHandleEmbeddingsInner(request, body, apiKey, modelStr, settings
   const keyAccess = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccessResolved(keyAccess, modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
+  if (!keyAccess?.store) return sendEmbeddings({ body, apiKey, modelStr, url, provider, model, keyAccess });
 
+  const hold = await holdRequest(keyAccess, body, url.pathname, estimateEmbeddingUsage(body.input).prompt_tokens);
+  if (hold.denied) return hold.denied;
+  try {
+    return await hideUpstreamError(keyAccess, await sendEmbeddings({ body, apiKey, modelStr, url, provider, model, keyAccess }));
+  } finally {
+    hold.release();
+  }
+}
+
+async function sendEmbeddings({ body, apiKey, modelStr, url, provider, model, keyAccess }) {
   if (modelStr !== `${provider}/${model}`) {
     log.info("ROUTING", `${modelStr} → ${provider}/${model}`);
   } else {
@@ -188,7 +201,7 @@ async function doHandleEmbeddingsInner(request, body, apiKey, modelStr, settings
       return result.response;
     }
 
-    const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
+    const { shouldFallback } = keyAccess?.store && isCustomerMistake(result.status) ? { shouldFallback: true } : await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 
     if (shouldFallback) {
       log.warn("AUTH", `Account ${credentials.connectionName} unavailable (${result.status}), trying fallback`);

@@ -146,8 +146,7 @@ export default function Sidebar({ onClose, compact = false }) {
         {/* Logo */}
         <div className="px-5 py-3 flex flex-col gap-2">
           <Link href="/dashboard" className="flex items-center gap-3">
-            <div className="flex items-center justify-center size-9 rounded-[12px] bg-gradient-to-br from-brand-500 to-brand-700 ring-1 ring-black/5 dark:ring-white/10">
-              <span className="material-symbols-outlined text-white text-[20px]">hub</span>            </div>
+            <img src="/favicon.svg" alt="" width="36" height="36" className="shrink-0" />
             <div className={cn("flex flex-col min-w-0", compact && "lg:hidden")}>
               <p className="text-lg font-semibold tracking-tight text-text-main truncate max-w-[170px]">
                 {appName || APP_CONFIG.name}
@@ -401,7 +400,7 @@ export default function Sidebar({ onClose, compact = false }) {
 
         {/* Footer attribution */}
         <div className={cn("px-6 py-3 border-t border-border-subtle", compact && "lg:hidden")}>
-          <p className="text-[10px] text-text-subtle">Modified by Jossman</p>
+          <p className="text-[10px] text-text-subtle">Modified by Setrum</p>
         </div>
       </aside>
 

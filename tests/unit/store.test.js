@@ -469,6 +469,13 @@ describe("images and videos", () => {
     expect(await access("/v1/images/generations", "gambar")).toBe(429);
   });
 
+  it("refuses image sizes above the one it is priced for", async () => {
+    await access("/v1/images/generations", "gambar");
+    const status = (size) => media.storeMediaBody(ctx, "image", { model: "gambar", prompt: "p", size }).error?.status;
+    expect([status("1024x1536"), status("auto"), status(undefined)]).toEqual([undefined, undefined, undefined]);
+    expect([status("4096x4096"), status("4K"), status("1024x2048")]).toEqual([400, 400, 400]);
+  });
+
   it("forwards only fields that cannot raise the cost", async () => {
     await access("/v1/videos/generations", "film");
     const body = (b) => media.storeMediaBody(ctx, "video", { model: "film", prompt: "p", ...b });
@@ -496,5 +503,117 @@ describe("images and videos", () => {
     await media.finishVideoPoll(second, await ok({ status: "done", video: { url: "u" } })());
     await media.finishVideoPoll(second, await ok({ status: "failed" })());
     expect(await balance()).toBe(5000 * M);
+  });
+});
+
+describe("running requests", () => {
+  const hold = (output, input = 1000) => billing.holdText({ userId: user.id, model: "smart", input, output });
+
+  it("does not let parallel requests spend the same balance", async () => {
+    await reports.adjustBalance(user.id, 10); // 10M micro: 1000 in (1M) + 1000 out (3M) twice, not three times
+    const first = await hold(1000);
+    expect(first).toMatchObject({ ok: true, maxOutput: null });
+    expect((await hold(1000)).ok).toBe(true);
+    expect((await hold(1000)).ok).toBe(true); // 2M left: input fits, the answer is capped
+    expect((await hold(1000)).ok).toBe(false);
+    first.release();
+    expect((await hold(1000)).ok).toBe(true);
+  });
+
+  it("counts package tokens first, caps the answer, and leaves free models alone", async () => {
+    expect((await billing.holdText({ userId: user.id, model: "gratis", input: 1e9, output: 0 })).ok).toBe(true);
+    await reports.adjustBalance(user.id, 100);
+    const plain = await hold(1_000_000);
+    expect(plain.maxOutput).toBe(33_000);
+    plain.release();
+    await orders.confirmOrder((await orders.createOrder(user.id, { kind: "package", packageId: pkgId })).id); // 1000 tokens
+    expect((await hold(1_000_000)).maxOutput).toBe(33_333);
+  });
+
+  it("removes what is billed outside tokens and keeps the customer's own tools", async () => {
+    const own = { type: "function", function: { name: "f" } };
+    const body = { model: "smart", service_tier: "priority", n: 4, mcp_servers: [{}], tools: [own, { type: "web_search_20250305", name: "web_search" }, { googleSearch: {} }, { name: "g", input_schema: {} }], tool_choice: { type: "web_search" } };
+    keyAccess.limitStoreRequest(body);
+    expect(body).toEqual({ model: "smart", tools: [own, { name: "g", input_schema: {} }] });
+    const only = { tools: [{ type: "code_interpreter" }], tool_choice: "required" };
+    keyAccess.limitStoreRequest(only);
+    expect(only).toEqual({});
+  });
+
+  it("hides provider details from customers only", async () => {
+    const res = (status, message) => new Response(JSON.stringify({ error: { message } }), { status, headers: { "retry-after": "9", "x-secret": "1" } });
+    const shown = async (ctx, r) => { const o = await keyAccess.hideUpstreamError(ctx, r); return [o.status, (await o.json()).error.message, o.headers.get("x-secret")]; };
+    expect(await shown(null, res(401, "openai key bad"))).toEqual([401, "openai key bad", "1"]);
+    expect((await shown({ store: [] }, res(401, "openai key bad"))).join()).not.toMatch(/openai|401/);
+    expect(await shown({ store: [] }, res(400, "[codex/gpt] [400]: messages too long"))).toEqual([400, "messages too long", null]);
+    expect((await shown({ store: [] }, res(400, "No credentials for provider: codex")))[1]).not.toMatch(/codex/);
+  });
+
+  it("does not count a pasted picture as text", async () => {
+    const { roughInputTokens } = await import("open-sse/utils/usageTracking.js");
+    expect(roughInputTokens({ image_url: "data:image/png;base64," + "A".repeat(400_000) })).toBeLessThan(12_000);
+    expect(roughInputTokens({ content: "a b ".repeat(10_000) })).toBeGreaterThan(9_000);
+    expect(roughInputTokens({ data: "a b ".repeat(10_000) })).toBeGreaterThan(9_000); // text under a file's name still counts
+  });
+});
+
+describe("counting what was delivered", () => {
+  const enc = new TextEncoder();
+  const streamUsage = async (events, { cut }) => {
+    const { createPassthroughStreamWithLogger } = await import("open-sse/utils/stream.js");
+    let seen;
+    const t = createPassthroughStreamWithLogger("openai", null, "m", "c", 500, (_c, u) => { seen = u; }, null);
+    const w = t.writable.getWriter();
+    const r = t.readable.getReader();
+    const reading = (async () => { try { while (!(await r.read()).done) { /* drain */ } } catch { /* cut */ } })();
+    for (const e of events) await w.write(enc.encode(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`));
+    if (cut) await r.cancel("client gone").catch(() => {}); else await w.close();
+    await reading;
+    await new Promise((ok) => setTimeout(ok, 20));
+    return seen;
+  };
+  const claude = [
+    { type: "message_start", message: { id: "x", usage: { input_tokens: 300, output_tokens: 1 } } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "x".repeat(8000) } },
+  ];
+
+  it("bills the text a customer got before hanging up, not the opening placeholder", async () => {
+    const usage = await streamUsage(claude, { cut: true });
+    expect(usage.output_tokens ?? usage.completion_tokens).toBeGreaterThanOrEqual(1900);
+  });
+
+  it("estimates a JSON answer without usage for customers only, and counts Gemini thinking", async () => {
+    const { extractUsageFromResponse, usageOrEstimate } = await import("open-sse/handlers/chatCore/requestDetail.js");
+    const answer = { choices: [{ message: { content: "x".repeat(4000) } }] };
+    expect(usageOrEstimate(null, { sold: false, body: {}, answer })).toBeNull();
+    expect(usageOrEstimate(null, { sold: true, body: {}, answer }).completion_tokens).toBeGreaterThanOrEqual(1000);
+    expect(extractUsageFromResponse({ usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 10, thoughtsTokenCount: 90 } }).completion_tokens).toBe(100);
+  });
+});
+
+describe("other abuse", () => {
+  it("moves pages to the new address and leaves the API where it is", async () => {
+    vi.stubEnv("OLD_PUBLIC_HOST", "lama.example");
+    vi.stubEnv("BASE_URL", "https://baru.example/");
+    const { movedTo } = await import("../../src/proxy.js");
+    const get = (path, host = "lama.example", accept = "text/html") => movedTo(new Request(`https://x${path}`, { headers: { host, accept } }));
+    expect(get("/akun?a=1")).toBe("https://baru.example/akun?a=1");
+    expect(get("//evil.example/a")).toMatch(/^https:\/\/baru\.example\//);
+    expect([get("/v1/models"), get("/api/store/me"), get("/akun", "baru.example"), get("/x.png", "lama.example", "image/*")]).toEqual([null, null, null, null]);
+    vi.unstubAllEnvs();
+  });
+
+  it("delivers a package as it was when ordered", async () => {
+    const o = await orders.createOrder(user.id, { kind: "package", packageId: pkgId });
+    db.run(`UPDATE packages SET tokenQuota = 1 WHERE id = ?`, [pkgId]);
+    await orders.confirmOrder(o.id);
+    expect(db.get(`SELECT tokenQuota FROM subscriptions WHERE userId = ?`, [user.id]).tokenQuota).toBe(1000);
+  });
+
+  it("stops reading an oversized body", async () => {
+    const { readText } = await import("@/lib/store/http.js");
+    const post = (body) => new Request("http://x", { method: "POST", body });
+    expect(await readText(post("halo é"), 100)).toBe("halo é");
+    await expect(readText(post("a".repeat(101)), 100)).rejects.toMatchObject({ status: 413 });
   });
 });

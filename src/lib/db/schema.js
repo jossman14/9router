@@ -359,6 +359,7 @@ export const TABLES = {
       method: "TEXT DEFAULT 'transfer'",
       packageId: "TEXT",
       packageName: "TEXT",
+      terms: "TEXT", // JSON of the package row as it was bought
       qty: "INTEGER DEFAULT 1",
       amountIdr: "INTEGER DEFAULT 0",
       // amountIdr plus a small unique suffix, so a transfer can be matched to its order.

@@ -16,7 +16,7 @@ function NavLink({ tab, current, badge }) {
   const on = tab.id === current;
   return (
     <Link href={`/akun/${tab.id}`} aria-current={on ? "page" : undefined}
-      className={cn("flex h-11 items-center gap-3 rounded-lg px-3 text-sm", on ? "bg-text-main font-semibold text-bg" : "text-text-muted hover:bg-surface-2 hover:text-text-main")}>
+      className={cn("flex h-11 items-center gap-3 rounded-lg px-3 text-sm lg:h-9", on ? "bg-text-main font-semibold text-bg" : "text-text-muted hover:bg-surface-2 hover:text-text-main")}>
       <Icon name={tab.icon} />{tab.label}
       {badge > 0 && <span className="ml-auto rounded-md bg-primary px-1.5 text-xs font-bold leading-5 text-on-primary">{badge}<span className="sr-only"> menunggu dibayar</span></span>}
     </Link>
@@ -28,12 +28,12 @@ function Nav({ current, me, onLogout }) {
   return (
     <>
       {groups.map((g) => (
-        <div key={g} className="mb-5">
+        <div key={g} className="mb-5 lg:mb-3">
           <p className="px-3 pb-1 text-xs text-text-muted">{g}</p>
           {TABS.filter((t) => t.group === g).map((t) => <NavLink key={t.id} tab={t} current={current} badge={t.id === "pesanan" ? me?.pendingOrders : 0} />)}
         </div>
       ))}
-      <button type="button" onClick={onLogout} className="flex h-11 w-full items-center gap-3 rounded-lg px-3 text-sm text-text-muted hover:bg-surface-2 hover:text-text-main"><Icon name="logout" />Keluar</button>
+      <button type="button" onClick={onLogout} className="flex h-11 w-full items-center gap-3 lg:h-9 rounded-lg px-3 text-sm text-text-muted hover:bg-surface-2 hover:text-text-main"><Icon name="logout" />Keluar</button>
     </>
   );
 }
@@ -57,12 +57,12 @@ export default function Account({ tab }) {
   const menu = useRef(null);
   const View = VIEWS[tab];
   const current = TABS.find((t) => t.id === tab);
-  const logout = async () => { await api("store/logout", {}); window.location.assign("/beli"); };
+  const logout = async () => { await api("store/logout", {}); window.location.assign("/"); };
   const text = me && textLeft(me.subs);
 
   return (
     <>
-      <StoreHeader name={me?.config.storeName || "Jossman"} user />
+      <StoreHeader name={me?.config.storeName || "Setrum"} user />
       <div className="mx-auto grid max-w-7xl gap-x-10 px-4 pb-28 sm:px-6 lg:grid-cols-[232px_1fr] lg:pb-16">
         <nav aria-label="Akun" className="sticky top-16 hidden max-h-[calc(100dvh-4rem)] self-start overflow-y-auto py-6 lg:block">
           {me && (

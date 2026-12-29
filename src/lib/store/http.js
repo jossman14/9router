@@ -33,10 +33,21 @@ function assertSameOrigin(request) {
   if (site && site !== "same-origin" && site !== "none") throw new StoreError("Permintaan lintas situs ditolak", 403);
 }
 
+/** The body as text, abandoned as soon as it passes `max` bytes. */
+export async function readText(request, max) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.length;
+    if (size > max) throw new StoreError("Data terlalu besar", 413);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function readBody(request) {
   if (!request.headers.get("content-type")?.startsWith("application/json")) throw new StoreError("Body harus JSON", 415);
-  const text = await request.text();
-  if (text.length > MAX_BODY) throw new StoreError("Data terlalu besar", 413);
+  const text = await readText(request, MAX_BODY);
   try {
     const body = JSON.parse(text || "{}");
     if (body && typeof body === "object" && !Array.isArray(body)) return body;

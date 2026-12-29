@@ -81,7 +81,7 @@
 }
 
 /* TailAdmin shadcn/ui minimalist variant tokens. Scoped to the root data
-   attribute so Jossman palette remains unchanged when current UI is
+   attribute so Setrum palette remains unchanged when current UI is
    selected. Light mode: neutral slate; dark mode: Zinc/Neutral base
    (bg #09090b, card #18181b, border #27272a, text #f4f4f5, muted #a1a1aa). */
 html[data-ui-variant="friend"] {

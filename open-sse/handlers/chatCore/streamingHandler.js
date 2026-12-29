@@ -12,7 +12,7 @@ import { buildRequestDetail, extractRequestConfig, boundedProviderRequest, saveU
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
 import { wrapOpenAIStreamWithFooter, rewriteStreamModel, logProviderFooter } from "./responseFooter.js";
-import { estimateInputTokens } from "../../utils/usageTracking.js";
+import { estimateInputTokens, roughInputTokens } from "../../utils/usageTracking.js";
 import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
 
 // Codex returns Responses API SSE → which client format to translate INTO, by request sourceFormat.
@@ -145,7 +145,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
     providerResponse = peeked.response;
   }
 
-  const estimatedInputTokens = estimateInputTokens(body);
+  const estimatedInputTokens = clientRawRequest?.sold ? roughInputTokens(body) : estimateInputTokens(body);
   const transformStream = buildTransformStream({ provider, sourceFormat, targetFormat, userAgent, reqLogger, toolNameMap, customToolNames, model, connectionId, estimatedInputTokens, onStreamComplete, onTerminal, apiKey, credentials });
 
   // Terminal bytes when the stream aborts after HTTP 200 was already sent, so the

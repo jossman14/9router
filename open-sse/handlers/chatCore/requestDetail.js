@@ -1,6 +1,6 @@
 import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { COLORS } from "../../utils/stream.js";
-import { canonicalizeUsage } from "../../utils/usageTracking.js";
+import { canonicalizeUsage, estimateOutputTokens, hasValidUsage, roughInputTokens } from "../../utils/usageTracking.js";
 
 const OPTIONAL_PARAMS = [
   "temperature", "top_p", "top_k",
@@ -105,9 +105,9 @@ export function extractUsageFromResponse(responseBody) {
   if (usageMetadata) {
     return {
       prompt_tokens: usageMetadata.promptTokenCount || 0,
-      completion_tokens: usageMetadata.candidatesTokenCount || 0,
-      cached_tokens: usageMetadata.cachedContentTokenCount || 0,
-      reasoning_tokens: usageMetadata.thoughtsTokenCount || 0
+      // Thinking is billed as output and reported beside it. Kept out of reasoning_tokens, which cost adds on top.
+      completion_tokens: (usageMetadata.candidatesTokenCount || 0) + (usageMetadata.thoughtsTokenCount || 0),
+      cached_tokens: usageMetadata.cachedContentTokenCount || 0
     };
   }
 
@@ -168,6 +168,18 @@ export function formatDoneLine({ usage, latency }) {
   }
   const ttftStr = latency?.ttft ? ` · TTFT ${latency.ttft}ms` : "";
   return `DONE ${latency?.total ?? 0}ms${ttftStr} · ${inStr} · OUT ${outTok}`;
+}
+
+/**
+ * Usage to record for a finished JSON answer. A key sold to a customer is charged from
+ * this, so when the provider reports nothing it is estimated from the text itself.
+ */
+export function usageOrEstimate(usage, { sold, body, answer }) {
+  if (!sold || hasValidUsage(usage)) return usage;
+  const output = answer?.choices ?? answer?.output ?? answer?.content ?? answer;
+  const prompt = roughInputTokens(body);
+  const completion = estimateOutputTokens(JSON.stringify(output ?? "").length);
+  return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion, estimated: true };
 }
 
 export function saveUsageStats({ provider, model, requestedModel, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false, upstreamModel }) {

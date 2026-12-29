@@ -37,14 +37,14 @@ export function renderFooterText(template, ctx = {}) {
 
 export function hasFooterSignature(text) {
   if (!text || typeof text !== "string") return false;
-  return /(?:---\s*\r?\n\s*(?:by (?:SantaiNetwork|Jossman)|via 9Router|_via 9Router_)|by (?:SantaiNetwork|Jossman)\s*·|\bvia 9Router\b)/i.test(text);
+  return /(?:---\s*\r?\n\s*(?:by (?:SantaiNetwork|Jossman|Setrum)|via 9Router|_via 9Router_)|by (?:SantaiNetwork|Jossman|Setrum)\s*·|\bvia 9Router\b)/i.test(text);
 }
 
 export function stripFooterFromText(text) {
   if (typeof text !== "string") return text;
   return text
-    .replace(/(?:\r?\n)+---\s*(?:\r?\n)+\s*(?:by (?:SantaiNetwork|Jossman)|via 9Router|_via 9Router_)[^\r\n]*/gi, "")
-    .replace(/(?:\r?\n)+by (?:SantaiNetwork|Jossman)\s*·[^\r\n]*/gi, "")
+    .replace(/(?:\r?\n)+---\s*(?:\r?\n)+\s*(?:by (?:SantaiNetwork|Jossman|Setrum)|via 9Router|_via 9Router_)[^\r\n]*/gi, "")
+    .replace(/(?:\r?\n)+by (?:SantaiNetwork|Jossman|Setrum)\s*·[^\r\n]*/gi, "")
     .trimEnd();
 }
 

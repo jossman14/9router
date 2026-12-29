@@ -17,9 +17,8 @@ const USAGE_METADATA = {
 
 const EXPECTED = {
   prompt_tokens: 1234,
-  completion_tokens: 56,
+  completion_tokens: 146, // answer + thinking, both billed as output
   cached_tokens: 78,
-  reasoning_tokens: 90,
 };
 
 describe("#3260 non-streaming usage extraction for enveloped Gemini responses", () => {

@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
 import { cn } from "@/shared/utils/cn";
-import { amount as amountOf, api, Copy, field, Field, Icon, KIND, Loading, LoadError, Meter, Notice, panel, rp, rpMicro, tok, useAction, useApi, when } from "../../ui";
+import { amount as amountOf, api, Copy, Empty, field, Field, Icon, KIND, Loading, LoadError, Meter, Notice, panel, rp, rpMicro, tok, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
 
 const linkBtn = "inline-flex h-11 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover";
@@ -66,7 +66,7 @@ export function Overview({ me }) {
 
       <section>
         <h2 className="text-xl">Paket saya</h2>
-        {!running.length && <p className="mt-2 text-text-muted">Belum ada paket aktif. <Link className="font-semibold underline" href="/beli">Lihat paket</Link></p>}
+        {!running.length && <div className="mt-4"><Empty art="kosong" title="Belum ada paket aktif">Beli paket untuk mengisi meteranmu.<Link className={linkBtn} href="/beli">Lihat paket</Link></Empty></div>}
         <ul className="mt-4 grid gap-4 md:grid-cols-2">{running.map((s) => <Sub key={s.id} sub={s} />)}</ul>
         {ended.length > 0 && (
           <details className="mt-4"><summary className="flex h-11 items-center gap-1 text-sm font-semibold"><Icon name="expand_more" />Paket yang sudah selesai ({ended.length})</summary>
@@ -110,12 +110,12 @@ export function Orders({ reloadMe }) {
   const [paid, setPaid] = useState("");
   const refresh = () => { reload(); reloadMe(); };
   if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="pesanan" />;
-  if (!data.orders.length) return <div className={`${panel} rounded-2xl p-8`}><p>Belum ada pesanan. Pilih paket atau isi saldo untuk mulai.</p><Link className={`${linkBtn} mt-4`} href="/beli">Isi token</Link></div>;
+  if (!data.orders.length) return <Empty art="kosong" title="Belum ada pesanan">Pilih paket atau isi saldo untuk mulai.<Link className={linkBtn} href="/beli">Isi token</Link></Empty>;
   const open = data.orders.filter((o) => o.status === "pending");
   const rest = data.orders.filter((o) => o.status !== "pending");
   return (
     <div className="flex flex-col gap-8">
-      {paid && <Notice tone="success">Pembayaran masuk. {paid} sudah aktif.</Notice>}
+      {paid && <div role="status"><Empty art="lunas" title="Pembayaran masuk">{paid} sudah aktif.<Link className={linkBtn} href="/akun">Lihat meteran</Link></Empty></div>}
       {open.map((o) => (
         <section key={o.id} aria-label={`Pesanan ${o.packageName}`} className={`${panel} rounded-2xl p-5 sm:p-7`}>
           <OrderHead order={o} />

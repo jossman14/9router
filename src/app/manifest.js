@@ -1,12 +1,12 @@
 export default function manifest() {
   return {
-    name: '9Router - AI Infrastructure Management',
-    short_name: '9Router',
-    description: 'One endpoint for all your AI providers. Manage keys, monitor usage, and scale effortlessly.',
+    name: 'Setrum',
+    short_name: 'Setrum',
+    description: 'Token AI prabayar: isi dulu, pakai lewat satu kunci API.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#0a0a0a',
-    theme_color: '#0a0a0a',
+    background_color: '#ffcc0a',
+    theme_color: '#17181c',
     orientation: 'portrait-primary',
     icons: [
       {

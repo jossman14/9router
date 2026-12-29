@@ -70,6 +70,11 @@
 .store summary::-webkit-details-marker { display: none; }
 .store dialog::backdrop { background: rgb(0 0 0 / .5); }
 .store section[id] { scroll-margin-top: 5rem; }
+/* Once, on arrival: the plug moves in and the headline settles. */
+.store .rise { animation: rise .6s cubic-bezier(.2, .8, .2, 1) both; }
+.store .plug-in { animation: plug-in .8s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes plug-in { from { opacity: 0; transform: translate(48px, 24px) rotate(4deg); } }
 @media (prefers-reduced-motion: reduce) {
   .store * { transition: none !important; animation: none !important; }
 }

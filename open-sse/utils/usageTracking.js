@@ -299,10 +299,11 @@ export function extractUsage(chunk) {
   if (usageMeta && typeof usageMeta === "object") {
     return normalizeUsage({
       prompt_tokens: usageMeta.promptTokenCount || 0,
-      completion_tokens: usageMeta.candidatesTokenCount || 0,
+      // Thinking is billed as output and Gemini reports it beside the answer.
+      completion_tokens: (usageMeta.candidatesTokenCount || 0) + (usageMeta.thoughtsTokenCount || 0),
       total_tokens: usageMeta.totalTokenCount,
       cached_tokens: usageMeta.cachedContentTokenCount,
-      reasoning_tokens: usageMeta.thoughtsTokenCount
+      // No separate reasoning_tokens: cost adds it on top of completion_tokens.
     });
   }
 
@@ -381,6 +382,22 @@ export function estimateInputTokens(body) {
 export function estimateOutputTokens(contentLength) {
   if (!contentLength || contentLength <= 0) return 0;
   return Math.max(1, Math.floor(contentLength / 4));
+}
+
+// Pasted images, audio and PDFs: their base64 length says little about their token count.
+const BLOB_KEYS = new Set(["data", "url", "image_url", "file_data", "image_data", "images"]);
+const isBlob = (v) => typeof v === "string" && v.length > 2000 && !/\s/.test(v.slice(0, 2000));
+
+/** Input tokens of a customer's request: text at 4 characters a token, attachments at a flat rate plus a share of their size. */
+export function roughInputTokens(body) {
+  let blobs = 0;
+  const count = (v) => { blobs += 1500 + Math.ceil(v.length / 50); return ""; };
+  const text = JSON.stringify(body ?? {}, (k, v) => {
+    if (!BLOB_KEYS.has(k)) return v;
+    if (Array.isArray(v)) return v.map((x) => isBlob(x) ? count(x) : x);
+    return isBlob(v) ? count(v) : v;
+  });
+  return blobs + Math.ceil(text.length / 4);
 }
 
 /**

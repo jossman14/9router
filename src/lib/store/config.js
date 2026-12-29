@@ -4,7 +4,7 @@ import { getAdapter } from "../db/driver.js";
 
 export const DEFAULTS = {
   open: true,             // accept registrations and orders
-  storeName: "Jossman",
+  storeName: "Setrum",
   payInstructions: "",    // bank account etc., shown on an unpaid order
   qrisImage: "",          // data:image/... of a static QRIS
   contact: "",            // WhatsApp/Telegram/email shown to customers

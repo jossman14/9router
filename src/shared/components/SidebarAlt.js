@@ -136,9 +136,7 @@ export default function Sidebar({ onClose, compact = false }) {
       <aside className={cn("flex h-full w-[min(85vw,18rem)] flex-col border-r border-border bg-surface min-h-full shadow-[var(--shadow-soft)]", compact ? "lg:w-16" : "lg:w-64")}>
         <div className={cn("px-5 py-6 flex flex-col gap-3 border-b border-border", compact && "lg:px-2")}>
           <Link href="/dashboard" className={cn("flex items-center gap-3", compact && "lg:justify-center lg:gap-0 lg:px-0")}>
-            <div className="flex items-center justify-center size-10 rounded-xl bg-primary shadow-[var(--shadow-soft)]">
-              <span className="material-symbols-outlined text-on-primary text-[20px]" aria-hidden="true">hub</span>
-            </div>
+            <img src="/favicon.svg" alt="" width="40" height="40" className="shrink-0" />
             <div className={cn("flex flex-col min-w-0", compact && "lg:hidden")}>
               <p className="text-lg font-semibold tracking-tight text-text-main truncate max-w-[170px]">
                 {appName || APP_CONFIG.name}
@@ -400,7 +398,7 @@ export default function Sidebar({ onClose, compact = false }) {
 
         {/* Footer attribution */}
         <div className={cn("px-6 py-3 border-t border-border-subtle", compact && "lg:hidden")}>
-          <p className="text-[10px] text-text-subtle">Modified by Jossman</p>
+          <p className="text-[10px] text-text-subtle">Modified by Setrum</p>
         </div>
       </aside>
 

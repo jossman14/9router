@@ -10,7 +10,7 @@ import { api, field, Field, Notice, useAction, useApi } from "./ui";
 const safeNext = (v) => {
   try {
     const url = new URL(v || "/akun", window.location.origin);
-    return url.origin === window.location.origin ? url.pathname + url.search : "/akun";
+    return url.origin === window.location.origin ? url.href : "/akun";
   } catch {
     return "/akun";
   }
@@ -33,6 +33,7 @@ export default function AuthForm({ mode, next, refCode }) {
     <AuthFrame title={signup ? "Buat akun" : "Masuk"} foot={<>
       {signup ? "Sudah punya akun? " : "Belum punya akun? "}
       <Link className="font-semibold underline underline-offset-4" href={signup ? "/masuk" : "/daftar"}>{signup ? "Masuk" : "Daftar"}</Link>
+      {!signup && <p className="mt-3 text-text-muted">Pengelola toko? <Link className="underline underline-offset-4" href="/login">Masuk sebagai admin</Link></p>}
     </>}>
       <form onSubmit={submit} className="flex flex-col gap-4">
         {closed && <Notice tone="info">Pendaftaran sedang ditutup.</Notice>}

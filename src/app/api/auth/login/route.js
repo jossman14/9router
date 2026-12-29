@@ -29,7 +29,7 @@ export async function POST(request) {
       );
     }
 
-    const { password } = await request.json();
+    const { email, password } = await request.json();
     const settings = await getSettings();
 
     // Block login via tunnel/tailscale if dashboard access is disabled
@@ -57,6 +57,9 @@ export async function POST(request) {
     } else {
       isValid = password === getInitialPassword();
     }
+
+    // The sign-in page always sends an email. The CLI sends only the password, which stays the secret.
+    if (settings.adminEmail && email !== undefined && String(email).trim().toLowerCase() !== settings.adminEmail) isValid = false;
 
     if (isValid) {
       recordSuccess(ip);

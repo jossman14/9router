@@ -32,6 +32,10 @@ const STREAM_MODE = {
 const PENDING_COMPLETION_FLUSH_MS = 3000;
 const CLAUDE_MESSAGE_STOP = "message_stop";
 
+/** Text in events the content counters do not know: Responses deltas (a plain string) and Claude tool arguments. */
+const eventTextLength = (event) => typeof event?.delta === "string" && String(event.type).startsWith("response.")
+  ? event.delta.length : event?.delta?.partial_json?.length || 0;
+
 /**
  * Create unified SSE transform stream
  * @param {object} options
@@ -125,6 +129,18 @@ export function createSSEStream(options = {}) {
     return result;
   };
 
+  // A client that hangs up never lets the provider report the final count, only the
+  // placeholder from the start of the stream. Bill at least what was delivered.
+  const raiseToDelivered = (current, contentLength) => {
+    const delivered = estimateOutputTokens(contentLength);
+    if (!current || !delivered) return current;
+    const outKey = current.completion_tokens !== undefined ? "completion_tokens" : "output_tokens";
+    if (Number(current[outKey]) >= delivered) return current;
+    const inKey = outKey === "output_tokens" ? "input_tokens" : "prompt_tokens";
+    const input = Number(current[inKey]) || estimatedInputTokens;
+    return { ...current, [inKey]: input, [outKey]: delivered, estimated: true, ...(outKey === "completion_tokens" && { total_tokens: input + delivered }) };
+  };
+
   const notifyComplete = (contentObj, currentUsage) => {
     if (completionNotified || !onStreamComplete) return;
     completionNotified = true;
@@ -153,6 +169,7 @@ export function createSSEStream(options = {}) {
       totalContentLength,
       isPassthrough ? FORMATS.OPENAI : sourceFormat,
     );
+    if (aborted) finalUsage = raiseToDelivered(finalUsage, totalContentLength);
     if (isPassthrough) usage = finalUsage; else state.usage = finalUsage;
 
     if (!hasValidUsage(finalUsage) && totalContentLength > 0) {
@@ -321,6 +338,8 @@ export function createSSEStream(options = {}) {
                 }
               }
 
+              totalContentLength += eventTextLength(parsed) + (parsed.delta?.text?.length || 0) + (parsed.delta?.thinking?.length || 0);
+
               const extracted = extractUsage(parsed);
               if (extracted) {
                 usage = mergeUsage(usage, extracted);
@@ -460,6 +479,8 @@ export function createSSEStream(options = {}) {
             }
           }
         }
+
+        totalContentLength += eventTextLength(parsed);
 
         // Extract usage
         const extracted = extractUsage(parsed);

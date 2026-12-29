@@ -5,7 +5,7 @@ import Link from "next/link";
 import Button from "@/shared/components/Button";
 import { Catalog } from "../../beli/shop";
 import { mediaSamples, textSamples } from "../../samples";
-import { api, Copy, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, useAction, useApi, when } from "../../ui";
+import { api, Copy, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
 
 export function Keys({ reloadMe }) {
@@ -22,7 +22,7 @@ export function Keys({ reloadMe }) {
         <Button type="submit" size="lg" loading={busy}>Buat kunci</Button>
       </form>
       <Notice>{failed}</Notice>
-      {!data.keys.length && <p className="text-text-muted">Belum ada kunci. Buat satu untuk menghubungkan aplikasimu.</p>}
+      {!data.keys.length && <Empty art="kunci" title="Belum ada kunci">Buat satu di atas, lalu tempel di aplikasimu.</Empty>}
       <ul className="flex flex-col gap-3">
         {data.keys.map((k) => (
           <li key={k.id} className={`${panel} p-4`}>

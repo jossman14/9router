@@ -6,7 +6,7 @@ import { ResponsesJsonIdleTimeoutError } from "../../utils/responsesJsonIdleTime
 import { FORMATS } from "../../translator/formats.js";
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.js";
 import { PROVIDERS } from "../../config/providers.js";
-import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
+import { buildRequestDetail, extractRequestConfig, saveUsageStats, usageOrEstimate, formatDoneLine } from "./requestDetail.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
 import { responsesToolCalls } from "../../translator/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
@@ -192,7 +192,7 @@ async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, pro
       const jsonResponse = await convertResponsesStreamToJson(providerResponse.body);
       if (onRequestSuccess) await onRequestSuccess();
 
-      const usage = jsonResponse.usage || {};
+      const usage = usageOrEstimate(jsonResponse.usage, { sold: clientRawRequest?.sold, body, answer: jsonResponse }) || {};
       appendLog({ tokens: usage, status: "200 OK" });
       saveUsageStats({ provider, model, requestedModel, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, upstreamModel });
       if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
@@ -310,7 +310,7 @@ async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, pro
 
     if (onRequestSuccess) await onRequestSuccess();
 
-    const usage = parsed.usage || {};
+    const usage = usageOrEstimate(parsed.usage, { sold: clientRawRequest?.sold, body, answer: parsed }) || {};
     appendLog({ tokens: usage, status: "200 OK" });
     saveUsageStats({ provider, model, requestedModel, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, upstreamModel });
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));

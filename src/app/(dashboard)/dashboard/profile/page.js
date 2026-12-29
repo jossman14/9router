@@ -47,7 +47,7 @@ export default function ProfilePage() {
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
   const [loading, setLoading] = useState(true);
-  const [appName, setAppName] = useState("Jossman");
+  const [appName, setAppName] = useState("Setrum");
   const [brandStatus, setBrandStatus] = useState({ type: "", message: "" });
   const [brandLoading, setBrandLoading] = useState(false);
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
@@ -286,7 +286,7 @@ export default function ProfilePage() {
   };
 
   const handleSaveAppName = async () => {
-    const trimmed = appName.trim() || "Jossman";
+    const trimmed = appName.trim() || "Setrum";
     setBrandLoading(true);
     setBrandStatus({ type: "", message: "" });
     try {
@@ -1103,7 +1103,7 @@ export default function ProfilePage() {
               <div className="flex-1">
                 <Input
                   type="text"
-                  placeholder="Jossman"
+                  placeholder="Setrum"
                   value={appName}
                   onChange={(e) => setAppName(e.target.value)}
                   maxLength={50}

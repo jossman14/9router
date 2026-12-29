@@ -8,7 +8,7 @@ import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import { parseSSEToOpenAIResponse } from "./sseToJsonHandler.js";
 import { unwrapClineEnvelope } from "../../shared/clineEnvelope.js";
-import { buildRequestDetail, extractRequestConfig, extractUsageFromResponse, saveUsageStats, formatDoneLine } from "./requestDetail.js";
+import { buildRequestDetail, extractRequestConfig, extractUsageFromResponse, saveUsageStats, usageOrEstimate, formatDoneLine } from "./requestDetail.js";
 import { appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { decloakToolNames } from "../../utils/claudeCloaking.js";
 import { renderFooterText, appendFooterToOpenAIBody, appendFooterToClaudeBody, logProviderFooter } from "./responseFooter.js";
@@ -270,7 +270,7 @@ async function readNonStreamingResponse({ providerResponse, provider, model, sou
   // Decloak tool_use names once on raw Claude body, before any translation (INPUT side)
   responseBody = decloakToolNames(responseBody, toolNameMap);
 
-  const usage = extractUsageFromResponse(responseBody);
+  const usage = usageOrEstimate(extractUsageFromResponse(responseBody), { sold: clientRawRequest?.sold, body, answer: responseBody });
   appendLog({ tokens: usage, status: "200 OK" });
   saveUsageStats({ provider, model, requestedModel, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, upstreamModel });
   if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));

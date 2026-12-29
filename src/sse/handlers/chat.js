@@ -38,7 +38,9 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { stripFootersFromMessages } from "open-sse/handlers/chatCore/responseFooter.js";
-import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels, hideUpstreamError, limitStoreRequest } from "../services/keyAccess.js";
+import { holdRequest } from "../services/storeText.js";
+import { isCustomerMistake } from "../services/storeMedia.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
 import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
@@ -192,11 +194,13 @@ async function doHandleChat(request, clientRawRequest, setReleaseApiKey, safeRel
   }
 
   // Per-API-key RPM rate limit + concurrency + queue (applies whenever a known key is presented).
+  let releaseSlot = () => {};
   {
     const gateResult = await enforceApiKeyRateLimit(apiKey, clientRawRequest?.responseMetadata, request?.signal);
     if (gateResult?.limited) return gateResult.limited;
     if (gateResult?.release) {
-      setReleaseApiKey(gateResult.release);
+      releaseSlot = gateResult.release;
+      setReleaseApiKey(releaseSlot);
     }
   }
 
@@ -241,6 +245,21 @@ async function doHandleChat(request, clientRawRequest, setReleaseApiKey, safeRel
     body.model = modelStr;
   }
 
+  if (keyAccess?.store) {
+    clientRawRequest.sold = true;
+    limitStoreRequest(body);
+    const hold = await holdRequest(keyAccess, body, clientRawRequest.endpoint);
+    if (hold.denied) {
+      try { safeReleaseApiKey(); } catch {}
+      return hold.denied;
+    }
+    setReleaseApiKey(() => { hold.release(); releaseSlot(); });
+  }
+  return hideUpstreamError(keyAccess, await routeChat(body, modelStr, contextMarker, { clientRawRequest, request, apiKey, settings, keyAccess, sessionId, safeReleaseApiKey }));
+}
+
+async function routeChat(body, modelStr, contextMarker, context) {
+  const { request, settings, keyAccess, safeReleaseApiKey } = context;
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
   const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
@@ -249,7 +268,6 @@ async function doHandleChat(request, clientRawRequest, setReleaseApiKey, safeRel
     return bypassResponse.response || bypassResponse;
   }
 
-  const context = { clientRawRequest, request, apiKey, settings, keyAccess, sessionId, safeReleaseApiKey };
   const comboModels = await getComboModels(modelStr);
   if (comboModels) return handleChatCombo(body, modelStr, comboModels, context);
 
@@ -654,7 +672,8 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     // Do not persist a modelLock_* for this path.
     // Inside a combo any error just hands off to the next model, without locking the
     // account, so the next request starts again from the combo's first model.
-    const shouldFallback = inCombo || (provider === "antigravity" && quotaResetMs)
+    // A customer's malformed request must not lock the account for everyone else.
+    const shouldFallback = inCombo || (provider === "antigravity" && quotaResetMs) || (context.keyAccess?.store && isCustomerMistake(result.status))
       ? true
       : (await markAccountUnavailable(credentials.connectionId, result.status, result.rawError || result.error, provider, model, resetsAtMs)).shouldFallback;
 
