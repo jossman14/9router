@@ -42,5 +42,18 @@ export function packageTokens(price, input, output) {
 /** Roughly how many tokens of this model a package of `quota` gives. */
 export const modelTokens = (price, quota) => (quota * (TYPICAL_INPUT + 1)) / packageTokens(price, TYPICAL_INPUT * 1e6, 1e6) * 1e6;
 
+/** Roughly how many tokens of this model a balance pays for. */
+export function balanceTokens(price, idr) {
+  const perMix = TYPICAL_INPUT * price.inputIdr + price.outputIdr;
+  return perMix > 0 && idr > 0 && idr >= price.minIdr ? (idr * (TYPICAL_INPUT + 1) * 1e6) / perMix : 0;
+}
+
+/** Roughly how many tokens of this model a customer can still use right now, by what pays for them. */
+export function tokensLeft(price, subs, balanceIdr) {
+  const quota = subs.filter((s) => s.usable && s.kind === "text" && covers(s.allowedModels, price))
+    .reduce((n, s) => n + Math.max(0, Math.min(s.tokenQuota - s.tokensUsed, s.weeklyQuota > 0 ? s.weeklyQuota - s.weekUsed : Infinity)), 0);
+  return { pack: Math.floor(modelTokens(price, quota)), balance: Math.floor(balanceTokens(price, balanceIdr)) };
+}
+
 /** What a text package costs the seller when it is used up. */
 export const packageCostIdr = (tokens, rate) => (tokens / 1e6) * PACKAGE_USD_PER_M * ALLOWANCE_COST * rate;

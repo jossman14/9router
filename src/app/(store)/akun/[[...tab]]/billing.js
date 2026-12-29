@@ -4,6 +4,8 @@ import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
 import { cn } from "@/shared/utils/cn";
+import { tokensLeft } from "@/lib/store/catalog";
+import { TokenList } from "../../catalog";
 import { amount as amountOf, api, Copy, Empty, field, Field, Icon, KIND, Loading, LoadError, Meter, Notice, panel, rp, rpMicro, tok, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
 
@@ -56,7 +58,6 @@ export function Overview({ me }) {
           <Meter left={left} total={total} label="Token paket tersisa" className="mt-6" />
           <p className="mt-4 text-sm text-text-muted">
             {perDay > 0 ? `Dari ${tok(total)}. Cukup untuk sekitar ${Math.max(1, Math.round(left / perDay)).toLocaleString("id-ID")} hari dengan pemakaian seminggu terakhir.` : `Dari ${tok(total)}.`}
-            {" "}Model yang lebih mahal memotong lebih banyak; <Link className="font-semibold text-text-main underline underline-offset-4" href="/akun/katalog">lihat angka × tiap model</Link>.
           </p>
         </section>}
         <section className={`${panel} flex flex-col rounded-2xl p-6 sm:p-8`}>
@@ -66,6 +67,8 @@ export function Overview({ me }) {
           <div className="mt-auto flex flex-wrap gap-2 pt-6"><Link href="/beli?saldo=50000" className={linkBtn}>Isi saldo</Link><Link href="/akun/saldo" className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Riwayat</Link></div>
         </section>
       </div>}
+
+      {!fresh && <LeftPerModel me={me} used={usage.data?.models || []} />}
 
       {!fresh && <section>
         <h2 className="text-xl">Paket saya</h2>
@@ -83,6 +86,31 @@ export function Overview({ me }) {
         {usage.data ? <Bars days={days} className="mt-4" /> : usage.error ? <LoadError error={usage.error} reload={usage.reload} /> : <Loading what="pemakaian" />}
       </section>}
     </div>
+  );
+}
+
+const FEW = 10;
+/** What is left, counted in tokens of each model. The models used lately come first. */
+function LeftPerModel({ me, used }) {
+  const { data, error, reload } = useApi("store/info");
+  const [all, setAll] = useState(false);
+  if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="sisa token per model" />;
+  const order = used.map((m) => m.key);
+  const rank = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
+  const rows = data.prices.filter((p) => p.kind === "text" && !p.isFree)
+    .map((p) => ({ ...p, ...tokensLeft(p, me.subs, me.user.balanceMicro / 1e6) }))
+    .filter((p) => p.pack + p.balance > 0)
+    .sort((a, b) => rank(a.model) - rank(b.model) || b.pack + b.balance - a.pack - a.balance)
+    .map((p) => [p.model, p.label || p.model, p.pack && p.balance ? `${tok(p.pack)} dari paket, ${tok(p.balance)} dari saldo` : p.pack ? "Dari paket" : "Dari saldo", p.pack + p.balance]);
+  if (!rows.length) return null;
+  const weekly = me.subs.some((s) => s.usable && s.kind === "text" && s.weeklyQuota > 0);
+  return (
+    <section>
+      <h2 className="text-xl">Sisa token per model</h2>
+      <p className="mt-1 max-w-prose text-sm leading-relaxed text-text-muted">Perkiraan kalau sisa{weekly ? " jatah minggu ini" : ""} dipakai di satu model saja, dengan 3 token input per 1 token output. Memakai satu model juga mengurangi sisa model lain. <Link className="font-semibold text-text-main underline underline-offset-4" href="/akun/katalog">Lihat potongan tiap model</Link></p>
+      <div className={`${panel} mt-4 rounded-2xl px-5 py-2`}><TokenList rows={all ? rows : rows.slice(0, FEW)} /></div>
+      {!all && rows.length > FEW && <button type="button" onClick={() => setAll(true)} className="mt-3 h-11 rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Lihat semua {rows.length} model</button>}
+    </section>
   );
 }
 

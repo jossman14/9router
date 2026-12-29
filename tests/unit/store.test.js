@@ -1153,6 +1153,17 @@ describe("package tokens per model", () => {
     expect(packageTokens({ inputIdr: 20_000, outputIdr: 60_000 }, 1, 1)).toBe(80);
   });
 
+  it("counts what a customer has left in tokens of each model", async () => {
+    const { tokensLeft } = await import("@/lib/store/catalog.js");
+    const model = { model: "m", kind: "text", inputIdr: 1000, outputIdr: 5000, minIdr: 0, packInput: 2, packOutput: 6 }; // 3:1 → ×3, Rp2.000 per 1M
+    const sub = { usable: true, kind: "text", tokenQuota: 30e6, tokensUsed: 6e6, weeklyQuota: 0, weekUsed: 0, allowedModels: [] };
+    expect(tokensLeft(model, [sub], 5000)).toEqual({ pack: 8e6, balance: 2.5e6 });
+    expect(tokensLeft(model, [{ ...sub, weeklyQuota: 5e6, weekUsed: 2e6 }], 0)).toEqual({ pack: 1e6, balance: 0 });
+    // Ended, used up, for pictures, or for another model: not usable here.
+    for (const other of [{ usable: false }, { tokensUsed: 31e6 }, { kind: "image" }, { allowedModels: ["lain"] }]) expect(tokensLeft(model, [{ ...sub, ...other }], -5).pack).toBe(0);
+    expect(tokensLeft({ ...model, balanceOnly: true, minIdr: 100 }, [sub], 99)).toEqual({ pack: 0, balance: 0 });
+  });
+
   it("deducts and holds the weighted amount, and charges the rest to the balance", async () => {
     db.run(`UPDATE storePrices SET packInput = 2, packOutput = 5 WHERE model = 'smart'`);
     await orders.confirmOrder((await orders.createOrder(user.id, { kind: "package", packageId: pkgId })).id); // 1000 package tokens

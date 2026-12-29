@@ -3,12 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { usableModels } from "@/lib/store/catalog";
+import { balanceTokens, usableModels } from "@/lib/store/catalog";
 import { PackageTokens, packageTerms, tokenRange } from "../catalog";
 import { amount as amountOf, api, field, Field, Icon, KIND, Notice, panel, rp, Segments, StoreFooter, StoreHeader, tok, unitPrice, useAction, VerifyBanner } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
-const card = "flex cursor-pointer rounded-2xl border border-border bg-surface has-checked:border-text-main has-checked:ring-1 has-checked:ring-text-main has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-text-main has-disabled:cursor-not-allowed has-disabled:opacity-60";
+const box = "rounded-2xl border border-border bg-surface has-checked:border-text-main has-checked:ring-1 has-checked:ring-text-main has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-text-main";
+const option = "flex cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60";
 const radio = "mt-1 size-5 shrink-0 accent-text-main";
 
 const canBuy = (p) => p.usable && p.maxQty > 0;
@@ -56,7 +57,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
               <legend className="mb-3 text-lg font-bold">Cara bayar</legend>
               <div className="grid gap-3 sm:grid-cols-2">
                 {[["paket", "Paket", "Token dipotong sesuai model, ada masa aktif", !sellable.length], ["saldo", "Saldo", "Bayar sesuai pemakaian, tidak kedaluwarsa", !topupOpen]].map(([id, title, text, off]) => (
-                  <label key={id} className={`${card} gap-3 p-4`}>
+                  <label key={id} className={`${box} ${option} gap-3 p-4`}>
                     <input type="radio" name="cara" className={radio} checked={way === id} disabled={off} onChange={() => setWay(id)} />
                     <span><span className="block font-semibold">{title}</span><span className="block text-sm text-text-muted">{off ? "Belum tersedia" : text}</span></span>
                   </label>
@@ -112,27 +113,37 @@ function PackageChoice({ packages, prices, value, qty, onChange }) {
       {!packages.length && <p className="text-text-muted">Belum ada paket yang dijual.</p>}
       <div className="flex flex-col gap-3">
         {packages.filter((p) => p.kind === kind).map((p) => (
-          <label key={p.id} className={`${card} gap-4 p-5`}>
-            <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!canBuy(p)} onChange={() => onChange(p.id)} />
-            <span className="flex min-w-0 flex-1 flex-col justify-between gap-x-6 gap-y-2 sm:flex-row">
-              <span className="min-w-0"><span className="block text-sm font-semibold text-text-muted">{p.name}</span><span className="readout block text-2xl sm:text-3xl">{amountOf(p.kind, p.tokenQuota)}{p.kind === "text" && " paket"}</span>
-                {p.kind === "text" && p.usable && <span className="mt-1 block text-sm">{tokenRange(covered(p), p.tokenQuota)}</span>}
-                <span className="mt-1 block text-sm text-text-muted">{!p.usable ? "Belum bisa dibeli: modelnya belum dijual" : p.maxQty > 0 ? packageTerms(p) : "Persediaan sekarang belum cukup untuk paket ini"}</span>{p.description && <span className="block text-sm text-text-muted">{p.description}</span>}</span>
-              <span className="shrink-0 sm:text-right"><b className="block text-lg tabular-nums">{rp(p.priceIdr)}</b><span className="block text-sm text-text-muted">{unitPrice(p)}</span></span>
-            </span>
-          </label>
+          <div key={p.id} className={box}>
+            <label className={`${option} gap-4 p-5`}>
+              <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!canBuy(p)} onChange={() => onChange(p.id)} />
+              <span className="flex min-w-0 flex-1 flex-col justify-between gap-x-6 gap-y-2 sm:flex-row">
+                <span className="min-w-0"><span className="block text-sm font-semibold text-text-muted">{p.name}</span><span className="readout block text-2xl sm:text-3xl">{amountOf(p.kind, p.tokenQuota)}{p.kind === "text" && " paket"}</span>
+                  {p.kind === "text" && p.usable && <span className="mt-1 block text-sm">{tokenRange(covered(p), p.tokenQuota)}</span>}
+                  <span className="mt-1 block text-sm text-text-muted">{!p.usable ? "Belum bisa dibeli: modelnya belum dijual" : p.maxQty > 0 ? packageTerms(p) : "Persediaan sekarang belum cukup untuk paket ini"}</span>{p.description && <span className="block text-sm text-text-muted">{p.description}</span>}</span>
+                <span className="shrink-0 sm:text-right"><b className="block text-lg tabular-nums">{rp(p.priceIdr)}</b><span className="block text-sm text-text-muted">{unitPrice(p)}</span></span>
+              </span>
+            </label>
+            {p.kind === "text" && p.usable && <PerModel models={covered(p)} pkg={p} qty={p.id === value ? qty : 1} />}
+          </div>
         ))}
       </div>
-      {chosen && canBuy(chosen) && chosen.kind === kind && (kind === "text" ? (
-        <section className="mt-8">
-          <h2 className="text-lg font-bold">Dapat berapa token per model?</h2>
-          <p className="mb-4 mt-1 max-w-prose text-sm leading-relaxed text-text-muted">Model yang lebih mahal memotong paket lebih banyak. Contoh: ×2 berarti 1.000 token memotong 2.000 token paket. Perkiraan untuk {chosen.name}{qty > 1 && ` × ${qty}`}, dengan 3 token input per 1 token output.</p>
-          <PackageTokens models={covered(chosen)} quota={chosen.tokenQuota * qty} />
-        </section>
-      ) : <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).map((m) => m.label || m.model).join(", ")}.</p>)}
+      {chosen && canBuy(chosen) && chosen.kind === kind && kind !== "text" && <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).map((m) => m.label || m.model).join(", ")}.</p>}
     </fieldset>
   );
 }
+
+/** Opens under a package: what it comes to for every model it covers. */
+const PerModel = ({ models, pkg, qty }) => (
+  <details className="group border-t border-border-subtle">
+    <summary className="flex min-h-12 items-center justify-between gap-3 rounded-b-2xl px-5 text-sm font-semibold hover:bg-surface-2">
+      <span>Dapat berapa token di tiap model?<span className="sr-only"> Paket {pkg.name}</span> <span className="font-normal text-text-muted">{models.length} model</span></span><Icon name="expand_more" className="group-open:rotate-180" />
+    </summary>
+    <div className="px-5 pb-5">
+      <p className="mb-2 mt-1 max-w-prose text-sm leading-relaxed text-text-muted">Perkiraan untuk {qty > 1 ? `${qty} paket` : "1 paket"}, kalau semuanya dipakai di satu model dengan 3 token input per 1 token output. Angka × adalah jumlah token paket yang terpotong per 1 token.</p>
+      <PackageTokens models={models} quota={pkg.tokenQuota * qty} />
+    </div>
+  </details>
+);
 
 function TopupChoice({ min, prices, value, onChange }) {
   const paid = prices.filter((p) => p.kind === "text" && !p.isFree && p.inputIdr + p.outputIdr > 0);
@@ -152,7 +163,7 @@ function TopupChoice({ min, prices, value, onChange }) {
       {m && (
         <div className={`${panel} mt-6 rounded-2xl p-5`}>
           <div className="max-w-xs"><Field label="Kira-kira dapat berapa?"><select className={field} value={model} onChange={(e) => setModel(e.target.value)}>{paid.map((p) => <option key={p.model} value={p.model}>{p.label || p.model}</option>)}</select></Field></div>
-          <p className="readout mt-4 text-3xl">±{tok((amount * 4e6) / (3 * m.inputIdr + m.outputIdr))} token</p>
+          <p className="readout mt-4 text-3xl">±{tok(balanceTokens(m, amount))} token</p>
           <p className="mt-1 text-sm text-text-muted">Perkiraan untuk 3 token input per 1 token output.{m.minIdr > 0 && ` Model ini menagih paling sedikit ${rp(m.minIdr)} per permintaan, jadi permintaan pendek lebih boros.`}</p>
         </div>
       )}
