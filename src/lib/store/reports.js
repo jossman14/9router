@@ -36,8 +36,8 @@ function example({ kind, maxSeconds, upstream }) {
 }
 
 export const publicPrices = async () => (await listPrices()).map((p) => {
-  const { model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, isFree, balanceOnly } = p;
-  return { model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer: unitPer || "", maxSeconds, isFree, balanceOnly, ...example(p) };
+  const { model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, isFree, balanceOnly, packInput, packOutput } = p;
+  return { model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer: unitPer || "", maxSeconds, isFree, balanceOnly, packInput, packOutput, ...example(p) };
 });
 
 export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0, kind = "text", unitIdr = 0, unitPer, maxSeconds }) {
@@ -54,13 +54,15 @@ export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isA
   const seconds = kind === "video" || per === "second"
     ? int((maxSeconds ?? same?.maxSeconds) || 0, kie && !per ? 0 : 1, kie || kind === "music" ? 600 : 60, "Durasi maksimal") : 0;
   db.run(
-    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt, kind, unitIdr, unitPer, maxSeconds) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt, kind, unitIdr, unitPer, maxSeconds, balanceOnly) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(model) DO UPDATE SET label = excluded.label, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr,
        isFree = excluded.isFree, isActive = excluded.isActive, sortOrder = excluded.sortOrder, updatedAt = excluded.updatedAt,
-       kind = excluded.kind, unitIdr = excluded.unitIdr, unitPer = excluded.unitPer, maxSeconds = excluded.maxSeconds, auto = 0`, // edited by hand: the price sync leaves it alone
+       kind = excluded.kind, unitIdr = excluded.unitIdr, unitPer = excluded.unitPer, maxSeconds = excluded.maxSeconds, auto = 0,
+       balanceOnly = CASE WHEN storePrices.upstream IS NULL THEN excluded.balanceOnly ELSE storePrices.balanceOnly END`, // edited by hand: the price sync leaves it alone
     [id, String(label || "").trim().slice(0, 80), int((!media && inputIdr) || 0, 0, 10_000_000, "Harga input"), int((!media && outputIdr) || 0, 0, 10_000_000, "Harga output"),
       isFree && !media ? 1 : 0, isActive ? 1 : 0, int(sortOrder || 0, -1000, 1000, "Urutan"), nowIso(),
-      kind, int((media && unitIdr) || 0, 0, 10_000_000, "Harga per satuan"), per, seconds]);
+      kind, int((media && unitIdr) || 0, 0, 10_000_000, "Harga per satuan"), per, seconds,
+      !media && !isFree && !inputIdr && !outputIdr ? 1 : 0]); // no price to go by: only a package that names it pays for it
 }
 
 export async function deletePrice(model) {
@@ -115,9 +117,10 @@ export async function customerUsage(userId, days) {
   for (const r of rows) {
     const day = new Date(Date.parse(r.createdAt) + 7 * 3600_000).toISOString().slice(0, 10);
     for (const [map, key] of [[byDay, day], [byModel, r.model]]) {
-      const b = (map[key] ||= { key, requests: 0, tokens: 0, units: 0, costMicro: 0 });
+      const b = (map[key] ||= { key, requests: 0, tokens: 0, packageTokens: 0, units: 0, costMicro: 0 });
       b.requests += 1;
       b.tokens += r.promptTokens + r.completionTokens;
+      b.packageTokens += r.packageTokens || 0;
       b.units += r.units;
       b.costMicro += r.costMicro;
     }

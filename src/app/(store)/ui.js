@@ -229,4 +229,4 @@ export function Segments({ label, options, value, onChange }) {
 }
 
 /** What one unit costs inside a package, so sizes can be compared. */
-export const unitPrice = (p) => p.kind === "text" ? `${rp((p.priceIdr / p.tokenQuota) * 1e6)} per juta token` : `${rp(p.priceIdr / p.tokenQuota)} per ${noun(p.kind)}`;
+export const unitPrice = (p) => p.kind === "text" ? `${rp((p.priceIdr / p.tokenQuota) * 1e6)} per juta token paket` : `${rp(p.priceIdr / p.tokenQuota)} per ${noun(p.kind)}`;

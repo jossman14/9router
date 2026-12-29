@@ -164,7 +164,7 @@ export function Usage() {
               <Bars days={lastDays(data.days, days)} className="mt-4" />
             </section>
             <Table title="Per model" head={["Model", "Permintaan", "Terpakai", "Saldo terpotong"]} rows={data.models.map((m) => [m.key, m.requests.toLocaleString("id-ID"), m.units ? `${m.units} hasil` : tok(m.tokens), rpMicro(m.costMicro)])} />
-            <Table title="50 permintaan terakhir" head={["Waktu", "Model", "Kunci", "Input", "Output", "Dari paket", "Saldo terpotong"]}
+            <Table title="50 permintaan terakhir" head={["Waktu", "Model", "Kunci", "Input", "Output", "Token paket terpotong", "Saldo terpotong"]}
               rows={data.recent.map((r) => [when(r.createdAt), r.model, r.keyName || "Dihapus", ...(r.units ? ["1 hasil", "", r.costMicro ? "0" : "1"] : [tok(r.promptTokens), tok(r.completionTokens), tok(r.packageTokens)]), rpMicro(r.costMicro)])} />
           </>
         )}

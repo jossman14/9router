@@ -54,7 +54,7 @@ function ConfigForm({ onSaved, initial, packages }) {
         <Field label="Paket hadiah pendaftaran" hint={initial.mail ? "Diberikan setelah email diverifikasi. Satu orang tetap bisa punya banyak email, jadi pilih paket kecil." : "Pengiriman email belum aktif, jadi satu orang bisa mendaftar berkali-kali. Pilih paket kecil."}><select className={field} value={form.signupPackageId} onChange={(e) => set("signupPackageId", e.target.value)}><option value="">Tidak ada</option>{packages.map((p) => <option key={p.id} value={p.id}>{p.name}, {tok(p.tokenQuota)} token</option>)}</select></Field>
         {num("referralPct", "Bonus undangan (%)", "Dari pembayaran pertama teman yang diundang. 0 berarti mati.")}
         {num("loyaltyMinIdr", "Total pembayaran untuk jadi pelanggan setia (Rp)")}
-        {num("loyaltyPct", "Potongan paket pelanggan setia (%)", "0 berarti mati.")}
+        {num("loyaltyPct", "Potongan paket pelanggan setia (%)", "0 berarti mati. Jangan melebihi untung paketmu: paket yang untung 28% sudah rugi kalau dipotong 22%.")}
       </section>
       <div className={`${panel} sticky bottom-3 z-10 flex flex-wrap items-center gap-3 p-3 shadow-lg`}><Button type="submit" size="lg" loading={busy}>Simpan pengaturan</Button><div className="min-w-0 flex-1"><Notice>{error}</Notice>{saved && <Notice tone="success">Pengaturan disimpan.</Notice>}</div></div>
     </form>

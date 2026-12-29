@@ -45,6 +45,7 @@ beforeEach(async () => {
   key = (await accounts.createKey(user.id, "a")).key;
   await reports.savePrice({ model: "smart", inputIdr: 1000, outputIdr: 3000 });
   await reports.savePrice({ model: "gratis", isFree: true });
+  db.run(`UPDATE storePrices SET packInput = 1, packOutput = 1`);
   pkgId = await reports.savePackage({ name: "Hemat", priceIdr: 10000, tokenQuota: 1000, durationDays: 30 });
 });
 
@@ -83,8 +84,7 @@ describe("reseller", () => {
   });
   it("does not count the seller's own free package as sold, and stops selling what is not there", async () => {
     const stock = await import("@/lib/store/stock.js");
-    expect(stock.estimate({ included: { balance_usd: 30, allowance_usd: 60 } }, { totals: { input_tokens: 9e5, output_tokens: 1e5, usage_usd: 0.2 } }))
-      .toMatchObject({ tokens: 150e6, share: 0.5 });
+    expect(stock.estimate({ included: { balance_usd: 28.5, allowance_usd: 57 } })).toMatchObject({ tokens: 150e6, share: 0.5 });
     const free = await reports.savePackage({ name: "Internal", priceIdr: 0, tokenQuota: 1e11, durationDays: 30 });
     for (const [id, pkg, quota] of [["a", free, 1e11], ["b", pkgId, 1000]]) {
       db.run(`INSERT INTO subscriptions(id, userId, packageId, packageName, tokenQuota, kind, allowedModels, status, startedAt, expiresAt, createdAt, updatedAt) VALUES(?, ?, ?, 'p', ?, 'text', '[]', 'active', 'x', '2999-01-01', 'x', 'x')`, [id, user.id, pkg, quota]);
@@ -110,10 +110,10 @@ describe("reseller", () => {
     db.run(`DELETE FROM storePrices`);
     await expect(orders.createOrder(user.id, { kind: "topup", amountIdr: 10000 })).rejects.toThrow("Belum bisa dibeli");
   });
-  it("estimates the stock from what a token has cost", async () => {
+  it("counts the stock in package tokens, without credit bought at full price", async () => {
     const { estimate } = await import("@/lib/store/stock.js");
-    expect(estimate({ included: { balance_usd: 20 } }, { totals: { usage_usd: 2, input_tokens: 9e6, output_tokens: 1e6 } })).toMatchObject({ tokens: 100e6 });
-    expect(estimate({ included: { balance_usd: 20 } }, { totals: {} })).toBeNull();
+    expect(estimate({ included: { balance_usd: 19 }, purchased: { balance_usd: 50 } })).toMatchObject({ tokens: 100e6, share: null });
+    expect(estimate({})).toBeNull();
   });
 });
 
@@ -999,7 +999,14 @@ describe("kie price list", () => {
     expect(by["suno-v6"]).toMatchObject({ kind: "music", unitIdr: 1200, unitPer: "" });
     expect(await reseller.resellerState()).toMatchObject({ rate: 16000, providers: { kie: { status: "ok", models: 10, creditUsd: 10 } } });
     const shown = (await reports.publicPrices()).find((p) => p.model === "wan-2-7");
-    expect(Object.keys(shown).sort()).toEqual(["balanceOnly", "exampleRatio", "exampleSeconds", "inputIdr", "isFree", "kind", "label", "maxSeconds", "minIdr", "model", "outputIdr", "unitIdr", "unitPer"]);
+    expect(Object.keys(shown).sort()).toEqual(["balanceOnly", "exampleRatio", "exampleSeconds", "inputIdr", "isFree", "kind", "label", "maxSeconds", "minIdr", "model", "outputIdr", "packInput", "packOutput", "unitIdr", "unitPer"]);
+  });
+
+  it("keeps a price set by hand but follows what the model costs", async () => {
+    await reseller.syncPrices();
+    db.run(`UPDATE storePrices SET auto = 0, inputIdr = 77, packInput = NULL, costInputIdr = 1 WHERE model = 'claude-opus-4-8'`);
+    await reseller.syncPrices();
+    expect(rows().find((r) => r.model === "claude-opus-4-8")).toMatchObject({ auto: 0, inputIdr: 77, costInputIdr: 40_000, packInput: 39.48 });
   });
 
   it("sells only media the credit covers, nothing when it is gone", async () => {
@@ -1115,5 +1122,58 @@ describe("kie price list", () => {
       await expect(reports.savePrice({ model: "x", unitIdr: 1, ...bad })).rejects.toMatchObject({ status: 400 });
     }
     for (const kind of ["audio", "music"]) await expect(reports.savePackage({ name: "x", kind, priceIdr: 1, tokenQuota: 1, durationDays: 1 })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("package tokens per model", () => {
+  const RATE = 18_000;
+  const own = [["murah", 0.05, 0.2], ["mahal", 1.4, 4.4], ["output-mahal", 0.01, 15]].map(([id, input, output]) => ({ id, upstream: `own/${id}`, input: input * RATE, output: output * RATE }));
+
+  it("never costs the seller more than the package tokens are worth", async () => {
+    const { buildRows } = await import("@/lib/store/reseller.js");
+    const { packageCostIdr, packageTokens, modelTokens } = await import("@/lib/store/catalog.js");
+    const resold = [{ id: "titipan", upstream: "kie/titipan", label: "", input: 2 * RATE, output: 9 * RATE, min: 100 }];
+    const rows = buildRows(resold, own, 25, RATE);
+    expect(rows).toHaveLength(4);
+    for (const r of rows) {
+      const share = r.balanceOnly ? 1 : 1 / 3; // what a dollar of list price really costs
+      for (const [input, output] of [[1e6, 0], [0, 1e6], [3e6, 1e6], [1, 1]]) {
+        const cost = ((r.costInputIdr - 1) * input + (r.costOutputIdr - 1) * output) / 1e6 * share;
+        expect(packageCostIdr(packageTokens(r, input, output), RATE)).toBeGreaterThanOrEqual(cost);
+      }
+    }
+    const [cheap, dear] = ["murah", "mahal"].map((m) => rows.find((r) => r.model === m));
+    expect(dear).toMatchObject({ packInput: 7.37, packOutput: 23.16 });
+    expect(modelTokens(cheap, 25e6)).toBeGreaterThan(10 * modelTokens(dear, 25e6));
+    // A request that is billed at a minimum uses at least that much of the package.
+    const kie = rows.find((r) => r.model === "titipan");
+    expect(packageCostIdr(packageTokens(kie, 1, 1), RATE)).toBeGreaterThanOrEqual(100);
+    // No exchange rate or no known cost: go by the price instead of 1:1.
+    expect(buildRows([], own, 25)[0].packInput).toBeUndefined();
+    expect(packageTokens({ inputIdr: 20_000, outputIdr: 60_000 }, 1, 1)).toBe(80);
+  });
+
+  it("deducts and holds the weighted amount, and charges the rest to the balance", async () => {
+    db.run(`UPDATE storePrices SET packInput = 2, packOutput = 5 WHERE model = 'smart'`);
+    await orders.confirmOrder((await orders.createOrder(user.id, { kind: "package", packageId: pkgId })).id); // 1000 package tokens
+    const held = await billing.holdText({ userId: user.id, model: "smart", input: 250, output: 5000 });
+    expect(held.maxOutput).toBe(1024); // 500 left / 5 = 100, never capped below the minimum
+    held.release();
+    // A dear model: the answer is cut where the overshoot is still forgiven.
+    db.run(`UPDATE storePrices SET packOutput = 100 WHERE model = 'smart'`);
+    const dear = await billing.holdText({ userId: user.id, model: "smart", input: 10, output: 5000 });
+    expect(dear.maxOutput * 100 - 980).toBeLessThan(20_000);
+    dear.release();
+    db.run(`UPDATE storePrices SET packOutput = 5 WHERE model = 'smart'`);
+    const used = () => db.get(`SELECT tokensUsed FROM subscriptions WHERE userId = ? AND packageId = ?`, [user.id, pkgId]).tokensUsed;
+    const charge = (promptTokens, completionTokens) => billing.chargeStoreUsage(db, { apiKey: key, model: "smart", promptTokens, completionTokens, at: new Date().toISOString() });
+    charge(100, 60);
+    expect(used()).toBe(500);
+    await reports.adjustBalance(user.id, 100);
+    const before = db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [user.id]).balanceMicro;
+    charge(250, 100); // needs 1000, half is left: half of 250 × 1000 + 100 × 3000
+    expect(used()).toBe(1000);
+    expect(before - db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [user.id]).balanceMicro).toBe(275_000);
+    expect(db.get(`SELECT packageTokens FROM storeUsage ORDER BY id DESC LIMIT 1`).packageTokens).toBe(500);
   });
 });

@@ -1,13 +1,12 @@
 // The seller's own Ollama Cloud account: its models, what they cost, and roughly how many
 // tokens it can still deliver.
-// Ollama Cloud sells dollars, not tokens: what is left of the allowance, divided by
-// what a token has cost in the last seven days. An estimate, and shown as one.
+// Ollama Cloud sells dollars; a package token is a fixed amount of them (catalog.js).
 import { getProviderConnections, getProviderNodes } from "../localDb.js";
 import { getAdapter } from "../db/driver.js";
+import { PACKAGE_USD_PER_M } from "./catalog.js";
 
 const HOST = "ollama.com"; // the only place this key is sent
 const TTL_MS = 10 * 60_000;
-const MIN_SAMPLE = 100_000; // fewer tokens than this say nothing about the price
 const MIN_PRICES = 5; // fewer rows than this: the page changed, not the offer
 let cache = { at: 0, value: null };
 let loading = null;
@@ -18,15 +17,12 @@ async function ask(path, key) {
   return res.json();
 }
 
-/** Left over in dollars, and a week of use → tokens. Null when either is unknown. */
-export function estimate(balance, usage) {
-  const usd = Number(balance?.included?.balance_usd ?? NaN) + (Number(balance?.purchased?.balance_usd) || 0);
-  const t = usage?.totals || {};
-  const tokens = (Number(t.input_tokens) || 0) + (Number(t.output_tokens) || 0);
-  if (!(usd >= 0) || !(t.usage_usd > 0) || tokens < MIN_SAMPLE) return null;
-  const usdPerM = (t.usage_usd / tokens) * 1e6;
+/** What is left of the allowance, in dollars → package tokens. Null when it is unknown. Credit bought on top costs its full price, so it does not back packages. */
+export function estimate(balance) {
+  const usd = Number(balance?.included?.balance_usd ?? NaN);
+  if (!(usd >= 0)) return null;
   const allowance = Number(balance.included.allowance_usd) || 0;
-  return { tokens: Math.floor((usd / usdPerM) * 1e6), share: allowance > 0 ? Math.min(1, usd / allowance) : null };
+  return { tokens: Math.floor((usd / PACKAGE_USD_PER_M) * 1e6), share: allowance > 0 ? Math.min(1, usd / allowance) : null };
 }
 
 const read = async (path) => {
@@ -63,8 +59,7 @@ async function load() {
     Promise.all([read("v1/models").then((r) => r.json()), read("pricing").then((r) => r.text())])
       .then(([list, html]) => ownOffers(list.data.map((m) => m.id), html).map((o) => ({ ...o, upstream: `${node.prefix}/${o.id}` })))
       .catch((e) => { failed(e); return cache.value?.offers || null; }),
-    Promise.all([ask("balance", key), ask("usage", key)])
-      .then(([balance, usage]) => estimate(balance, usage))
+    ask("balance", key).then(estimate)
       .catch((e) => { failed(e); return cache.value; }),
   ]);
   return { tokens: left?.tokens, share: left?.share, offers, prefix: node.prefix };

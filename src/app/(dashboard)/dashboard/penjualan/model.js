@@ -5,6 +5,8 @@ import { useState } from "react";
 import Button from "@/shared/components/Button";
 import Toggle from "@/shared/components/Toggle";
 import { cn } from "@/shared/utils/cn";
+import { packRates } from "@/lib/store/catalog";
+import { packable, times } from "@/app/(store)/catalog";
 import { api, field, Field, KIND, Notice, rp, Segments, tok, unitName, useAction, useApi, when } from "@/app/(store)/ui";
 import { Dialog, More, Ready, Section } from "./bagian";
 import { usd } from "./ringkasan";
@@ -113,12 +115,12 @@ function PriceList({ prices, combos, onSaved }) {
       </div>
       {!shown.length ? <p className="mt-6 text-sm text-text-muted">{q ? "Tidak ada model yang cocok." : onSale ? "Belum ada model yang dijual. Nyalakan salah satu sumber di atas." : "Semua model sedang dijual."}</p> : (
         <>
-          <p className="mt-4 text-xs text-text-muted">{kind === "text" ? "Harga per 1 juta token, input / output." : "Harga dalam rupiah, sesuai satuan yang tertulis."}</p>
+          <p className="mt-4 text-xs text-text-muted">{kind === "text" ? "Harga per 1 juta token, input / output. Potong paket ×2 berarti 1 token memotong 2 token paket; angkanya mengikuti modal, jadi model mahal tidak membuat paket rugi." : "Harga dalam rupiah, sesuai satuan yang tertulis."}</p>
           <div className="mt-2 hidden grid-cols-[minmax(0,1fr)_11rem_12rem_3.5rem_5rem] gap-4 border-b border-border pb-2 text-sm text-text-muted lg:grid" aria-hidden="true"><span>Model</span><span className="text-right">Modal</span><span className="text-right">Harga jual</span><span>Dijual</span><span /></div>
           <ul className="divide-y divide-border-subtle">
             {shown.map((p) => (
               <li key={p.model} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-3 text-sm lg:grid-cols-[minmax(0,1fr)_11rem_12rem_3.5rem_5rem]">
-                <div className="min-w-0"><p className="font-semibold">{p.label || p.model}{p.upstream && !p.auto && <span className="ml-2 rounded-md bg-surface-3 px-1.5 py-0.5 text-xs font-medium">Harga sendiri</span>}</p>{p.label && <p className="break-all font-mono text-xs text-text-muted">{p.model}</p>}{why(p) && <p className="text-xs text-text-muted">{why(p)}</p>}</div>
+                <div className="min-w-0"><p className="font-semibold">{p.label || p.model}{p.upstream && !p.auto && <span className="ml-2 rounded-md bg-surface-3 px-1.5 py-0.5 text-xs font-medium">Harga sendiri</span>}</p>{p.label && <p className="break-all font-mono text-xs text-text-muted">{p.model}</p>}{p.kind === "text" && packable(p) && <p className="text-xs tabular-nums text-text-muted">Potong paket {packRates(p).map(times).join(" / ")}</p>}{why(p) && <p className="text-xs text-text-muted">{why(p)}</p>}</div>
                 <div className="order-last tabular-nums text-text-muted lg:order-none lg:text-right">{costOf(p) && <><span className="lg:hidden">Modal </span>{costOf(p)}</>}</div>
                 <div className="order-last col-start-1 tabular-nums lg:order-none lg:col-start-auto lg:text-right"><span className="text-text-muted lg:hidden">Dijual </span><span className="font-semibold">{priceOf(p)}</span>{p.kind !== "text" && <span className="text-text-muted lg:block lg:text-xs"> {unitOf(p)}</span>}</div>
                 <Toggle checked={p.isActive} disabled={busy} title={`Jual ${p.label || p.model}`} className={cn("justify-self-end lg:justify-self-start", busy && doing === p.model && "animate-pulse")} onChange={() => flip(p)} />
@@ -136,7 +138,7 @@ function PriceList({ prices, combos, onSaved }) {
 }
 
 /** "untung 25%" next to a price, so a loss is seen before it is saved. */
-function Margin({ cost, price }) {
+export function Margin({ cost, price }) {
   if (!(cost > 0) || !(price > 0)) return null;
   const pct = Math.round((price / cost - 1) * 100);
   return <span className={pct < 0 ? "font-semibold text-danger" : undefined}>Modal {rp(cost)}, {pct < 0 ? `rugi ${-pct}%` : `untung ${pct}%`}.</span>;
@@ -169,7 +171,7 @@ function PriceForm({ initial, combos, onClose, onSaved }) {
             {(price.kind === "video" || price.unitPer === "second") && num("maxSeconds", "Durasi terpanjang (detik)", "Permintaan yang lebih panjang ditolak.")}
             {num("sortOrder", "Urutan tampil", "Angka kecil tampil lebih dulu.", null)}
             {price.kind === "text" && <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-5 shrink-0 accent-primary" checked={price.isFree} onChange={(e) => set({ isFree: e.target.checked })} />Gratis, dengan batas harian</label>}
-            <p className="text-xs text-text-muted sm:col-span-2">Isi harga 0 kalau model hanya boleh dipakai lewat paket.</p>
+            <p className="text-xs text-text-muted sm:col-span-2">Isi harga 0 kalau model hanya boleh dipakai lewat paket yang mencantumkan namanya. Model tanpa harga memotong paket 1 banding 1, jadi pastikan modalnya murah.</p>
           </div>
         </More>
         <div className="flex flex-col gap-3 sm:col-span-2">

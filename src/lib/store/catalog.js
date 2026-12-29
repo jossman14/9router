@@ -13,3 +13,34 @@ export const usableModels = (prices, pkg) => prices.filter((p) => p.kind === pkg
 
 /** A model with a balance price; the others are free or come with a package. */
 export const paidFromBalance = (p) => !p.isFree && (p.kind === "text" ? p.inputIdr + p.outputIdr > 0 : p.unitIdr > 0);
+
+/**
+ * What 1M package tokens are worth in dollars of Ollama allowance. A model dearer than that
+ * uses more than one package token per token, a cheaper one less, so no model can be used at
+ * a loss. Fixed: changing it changes what packages already sold are worth.
+ */
+export const PACKAGE_USD_PER_M = 0.19;
+/** What a dollar of allowance costs the seller: the plan gives US$60 for US$20. */
+export const ALLOWANCE_COST = 1 / 3;
+/** Input tokens per output token, wherever the shop estimates how far something goes. */
+export const TYPICAL_INPUT = 3;
+
+/** Package tokens per token of a model that costs the seller `usd` per 1M. Rounded up to two decimals. */
+export const packRate = (usd) => Math.max(0.01, Math.ceil((usd / (PACKAGE_USD_PER_M * ALLOWANCE_COST)) * 100 - 1e-6) / 100);
+/** Rows without a known cost (added by hand) go by their own price, on the safe side. */
+const UNKNOWN_COST_IDR = 1000;
+export const packRates = (price) => [[price.packInput, price.inputIdr], [price.packOutput, price.outputIdr]]
+  .map(([known, idr]) => (known > 0 ? known : Math.max(1, Math.ceil((idr || 0) / (UNKNOWN_COST_IDR / 100)) / 100)));
+
+/** Package tokens one request uses. */
+export function packageTokens(price, input, output) {
+  const [perInput, perOutput] = packRates(price);
+  const least = price.minIdr > 0 ? (price.minIdr / (price.costInputIdr || price.inputIdr || price.minIdr)) * 1e6 * perInput : 0;
+  return Math.ceil(Math.max(input * perInput + output * perOutput, least) - 1e-6);
+}
+
+/** Roughly how many tokens of this model a package of `quota` gives. */
+export const modelTokens = (price, quota) => (quota * (TYPICAL_INPUT + 1)) / packageTokens(price, TYPICAL_INPUT * 1e6, 1e6) * 1e6;
+
+/** What a text package costs the seller when it is used up. */
+export const packageCostIdr = (tokens, rate) => (tokens / 1e6) * PACKAGE_USD_PER_M * ALLOWANCE_COST * rate;

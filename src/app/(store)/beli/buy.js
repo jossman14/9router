@@ -3,7 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { packageTerms } from "../catalog";
+import { usableModels } from "@/lib/store/catalog";
+import { PackageTokens, packageTerms, tokenRange } from "../catalog";
 import { amount as amountOf, api, field, Field, Icon, KIND, Notice, panel, rp, Segments, StoreFooter, StoreHeader, tok, unitPrice, useAction, VerifyBanner } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
@@ -54,7 +55,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
             <fieldset>
               <legend className="mb-3 text-lg font-bold">Cara bayar</legend>
               <div className="grid gap-3 sm:grid-cols-2">
-                {[["paket", "Paket", "Jumlah token tetap, ada masa aktif", !sellable.length], ["saldo", "Saldo", "Bayar sesuai pemakaian, tidak kedaluwarsa", !topupOpen]].map(([id, title, text, off]) => (
+                {[["paket", "Paket", "Token dipotong sesuai model, ada masa aktif", !sellable.length], ["saldo", "Saldo", "Bayar sesuai pemakaian, tidak kedaluwarsa", !topupOpen]].map(([id, title, text, off]) => (
                   <label key={id} className={`${card} gap-3 p-4`}>
                     <input type="radio" name="cara" className={radio} checked={way === id} disabled={off} onChange={() => setWay(id)} />
                     <span><span className="block font-semibold">{title}</span><span className="block text-sm text-text-muted">{off ? "Belum tersedia" : text}</span></span>
@@ -62,14 +63,14 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
                 ))}
               </div>
             </fieldset>
-            {way === "paket" ? <PackageChoice packages={packages} prices={prices} value={pkgId} onChange={setPkgId} />
+            {way === "paket" ? <PackageChoice packages={packages} prices={prices} value={pkgId} qty={qty} onChange={setPkgId} />
               : <TopupChoice min={config.minTopupIdr} prices={prices} value={value} onChange={setValue} />}
           </div>
 
           <section aria-label="Ringkasan" className={`${panel} sticky bottom-3 z-10 rounded-2xl p-5 shadow-lg lg:top-24 lg:bottom-auto lg:self-start lg:shadow-none`}>
             <h2 className="hidden text-lg lg:block">Ringkasan</h2>
             <div className="flex items-center justify-between gap-3 lg:mt-4">
-              <p className="min-w-0 text-sm">{way === "paket" ? pkg ? <><b className="block">{pkg.name}</b>{amountOf(pkg.kind, pkg.tokenQuota * qty)}</> : "Belum ada paket" : <b>Isi saldo</b>}</p>
+              <p className="min-w-0 text-sm">{way === "paket" ? pkg ? <><b className="block">{pkg.name}</b>{amountOf(pkg.kind, pkg.tokenQuota * qty)}{pkg.kind === "text" && " paket"}</> : "Belum ada paket" : <b>Isi saldo</b>}</p>
               {way === "paket" && pkg && <Stepper value={qty} max={pkg.maxQty} onChange={setQty} name={pkg.name} />}
             </div>
             {total < full && <p className="mt-3 flex justify-between text-sm"><span>Potongan pelanggan setia {user.discountPct}%</span><span className="tabular-nums">-{rp(full - total)}</span></p>}
@@ -98,10 +99,10 @@ function Stepper({ value, max, onChange, name }) {
   );
 }
 
-function PackageChoice({ packages, prices, value, onChange }) {
+function PackageChoice({ packages, prices, value, qty, onChange }) {
   const kinds = Object.keys(KIND).filter((k) => packages.some((p) => p.kind === k));
   const [kind, setKind] = useState(packages.find((p) => p.id === value)?.kind || kinds[0]);
-  const covered = (p) => p.allowedModels.length ? p.allowedModels : prices.filter((m) => m.kind === p.kind && !m.balanceOnly).map((m) => m.label || m.model);
+  const covered = (p) => usableModels(prices, p).filter((m) => !m.isFree);
   const chosen = packages.find((p) => p.id === value);
   const swap = (k) => { setKind(k); const first = packages.find((p) => p.kind === k && canBuy(p)); if (first) onChange(first.id); };
   return (
@@ -114,14 +115,21 @@ function PackageChoice({ packages, prices, value, onChange }) {
           <label key={p.id} className={`${card} gap-4 p-5`}>
             <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!canBuy(p)} onChange={() => onChange(p.id)} />
             <span className="flex min-w-0 flex-1 flex-col justify-between gap-x-6 gap-y-2 sm:flex-row">
-              <span className="min-w-0"><span className="block text-sm font-semibold text-text-muted">{p.name}</span><span className="readout block text-2xl sm:text-3xl">{amountOf(p.kind, p.tokenQuota)}</span>
+              <span className="min-w-0"><span className="block text-sm font-semibold text-text-muted">{p.name}</span><span className="readout block text-2xl sm:text-3xl">{amountOf(p.kind, p.tokenQuota)}{p.kind === "text" && " paket"}</span>
+                {p.kind === "text" && p.usable && <span className="mt-1 block text-sm">{tokenRange(covered(p), p.tokenQuota)}</span>}
                 <span className="mt-1 block text-sm text-text-muted">{!p.usable ? "Belum bisa dibeli: modelnya belum dijual" : p.maxQty > 0 ? packageTerms(p) : "Persediaan sekarang belum cukup untuk paket ini"}</span>{p.description && <span className="block text-sm text-text-muted">{p.description}</span>}</span>
               <span className="shrink-0 sm:text-right"><b className="block text-lg tabular-nums">{rp(p.priceIdr)}</b><span className="block text-sm text-text-muted">{unitPrice(p)}</span></span>
             </span>
           </label>
         ))}
       </div>
-      {chosen && canBuy(chosen) && chosen.kind === kind && <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).join(", ")}.</p>}
+      {chosen && canBuy(chosen) && chosen.kind === kind && (kind === "text" ? (
+        <section className="mt-8">
+          <h2 className="text-lg font-bold">Dapat berapa token per model?</h2>
+          <p className="mb-4 mt-1 max-w-prose text-sm leading-relaxed text-text-muted">Model yang lebih mahal memotong paket lebih banyak. Contoh: ×2 berarti 1.000 token memotong 2.000 token paket. Perkiraan untuk {chosen.name}{qty > 1 && ` × ${qty}`}, dengan 3 token input per 1 token output.</p>
+          <PackageTokens models={covered(chosen)} quota={chosen.tokenQuota * qty} />
+        </section>
+      ) : <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).map((m) => m.label || m.model).join(", ")}.</p>)}
     </fieldset>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { amount, field, KIND, panel, rp, Segments, unitName } from "./ui";
+import { modelTokens, packRates } from "@/lib/store/catalog";
+import { amount, field, KIND, panel, rp, Segments, tok, unitName } from "./ui";
 
 const FEW = 10;
 // [start of the model id, brand]; the first match wins.
@@ -13,7 +14,10 @@ export const brands = (prices) => [...new Set(BRANDS.map(([, name]) => name)), "
 export const kindsOf = (prices) => Object.keys(KIND).filter((k) => prices.some((p) => p.kind === k));
 
 /** Speech and music are never sold in packages. */
-const packable = (p) => !p.balanceOnly && !p.isFree && p.kind !== "audio" && p.kind !== "music";
+export const packable = (p) => !p.balanceOnly && !p.isFree && p.kind !== "audio" && p.kind !== "music";
+
+/** "×7,4": how many package tokens one token of a model uses. */
+export const times = (n) => `×${n.toLocaleString("id-ID", { maximumFractionDigits: 2 })}`;
 
 /** One cell for text input and output each; media has a single price with its unit and, for video, the length. */
 function priceCells(p, freeDaily) {
@@ -50,7 +54,7 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
     <section id="model" className={className}>
       <div>
         {heading && <h2 className="text-3xl sm:text-4xl">Model dan harga</h2>}
-        <p className={`${heading ? "mt-2 " : ""}max-w-prose text-text-muted`}>{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}</p>
+        <p className={`${heading ? "mt-2 " : ""}max-w-prose text-text-muted`}>{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}{text && prices.some(packable) && " Angka × adalah jumlah token paket yang terpotong per 1 token."}</p>
       </div>
       {!prices.length ? <p className={`${panel} mt-6 p-6 text-text-muted`}>Daftar model sedang disiapkan.</p> : (
         <>
@@ -78,7 +82,7 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
                         {inPackage && packable(p) && <span className="ml-2 rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-on-primary">Paket</span>}
                         <span className="block break-all font-mono text-xs text-text-muted">{p.model}</span>
                       </th>
-                      {cells.map((c, i) => <td key={i} colSpan={text && cells.length === 1 ? 2 : 1} className="px-3 py-3 text-right tabular-nums last:pr-4 last:sm:pr-6">{c}{p.minIdr > 0 && i === 0 && <span aria-hidden="true">*</span>}</td>)}
+                      {cells.map((c, i) => <td key={i} colSpan={text && cells.length === 1 ? 2 : 1} className="px-3 py-3 text-right tabular-nums last:pr-4 last:sm:pr-6">{c}{p.minIdr > 0 && i === 0 && <span aria-hidden="true">*</span>}{text && cells.length === 2 && packable(p) && <span className="block text-xs text-text-muted">{times(packRates(p)[i])}</span>}</td>)}
                     </tr>
                   );
                 })}
@@ -92,6 +96,42 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
       )}
     </section>
   );
+}
+
+const ROWS = 8;
+/** What a text package comes to for each model it covers: the dearer the model, the fewer tokens. */
+export function PackageTokens({ models, quota }) {
+  const [all, setAll] = useState(false);
+  const rows = models.map((p) => ({ ...p, get: modelTokens(p, quota), rates: packRates(p) })).sort((a, b) => b.get - a.get);
+  return (
+    <div>
+      <div className={`${panel} overflow-x-auto`}>
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-border text-text-muted">
+            <tr><th scope="col" className="px-3 py-3 sm:px-4 font-medium">Model</th><th scope="col" className="px-2 py-3 text-right font-medium">Potongan input / output</th><th scope="col" className="px-3 py-3 sm:px-4 text-right font-medium">Kira-kira dapat</th></tr>
+          </thead>
+          <tbody>
+            {(all ? rows : rows.slice(0, ROWS)).map((p) => (
+              <tr key={p.model} className="border-b border-border-subtle last:border-0">
+                <th scope="row" className="px-3 py-2.5 font-semibold sm:px-4">{p.label || p.model}</th>
+                <td className="px-2 py-2.5 text-right tabular-nums text-text-muted">{times(p.rates[0])} / {times(p.rates[1])}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums sm:px-4">±{tok(p.get)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!all && rows.length > ROWS && <button type="button" onClick={() => setAll(true)} className="mt-3 h-11 rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Lihat semua {rows.length} model</button>}
+    </div>
+  );
+}
+
+/** The fewest and most tokens a package comes to, as text. */
+export function tokenRange(models, quota) {
+  const got = models.map((p) => modelTokens(p, quota));
+  if (!got.length) return "";
+  const [least, most] = [tok(Math.min(...got)), tok(Math.max(...got))];
+  return least === most ? `±${most} token` : `±${least} sampai ${most} token, tergantung model`;
 }
 
 /** One line about a package: how long it lasts and what it is for. */

@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import { mediaModel } from "open-sse/providers/kie/index.js";
 import { getAdapter } from "../db/driver.js";
-import { covers } from "./catalog.js";
+import { covers, packageTokens, packRates } from "./catalog.js";
 import { getStoreConfig } from "./config.js";
 
 export const MICRO = 1_000_000;
@@ -127,29 +127,32 @@ export async function holdText({ userId, model, input, output }) {
 
   let tokens = activeSubs(db, userId).filter(paysFor(price, "text")).reduce((n, s) => n + s.available, 0);
   let micro = Math.max(0, Number(db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [userId])?.balanceMicro) || 0);
-  const take = (count, rate) => {
-    const fromPackage = Math.min(tokens, count);
-    tokens -= fromPackage;
-    micro -= (count - fromPackage) * rate;
+  const take = (count, rate, packRate) => {
+    const need = count * packRate; // in package tokens
+    if (need > tokens) micro -= count * rate * ((need - tokens) / need);
+    tokens = Math.max(0, tokens - need);
   };
   for (const h of mine.values()) {
     const before = micro;
-    take(h.input, h.inputIdr);
-    take(h.output, h.outputIdr);
+    take(h.input, h.inputIdr, h.packInput);
+    take(h.output, h.outputIdr, h.packOutput);
     if (h.minMicro) micro = Math.min(micro, before - h.minMicro);
   }
   // An unpriced model is paid by packages only.
   if (price.inputIdr + price.outputIdr <= 0) micro = 0;
   if (tokens <= 0 && micro < price.minIdr * MICRO) return { ok: false };
-  take(input, price.inputIdr);
-  const affordable = micro < 0 ? 0 : tokens + (price.outputIdr > 0 ? Math.floor(micro / price.outputIdr) : micro > 0 ? MAX_HELD_OUTPUT_TOKENS : 0);
+  const [packInput, packOutput] = packRates(price);
+  take(input, price.inputIdr, packInput);
+  const affordable = micro < 0 ? 0 : Math.floor(tokens / packOutput) + (price.outputIdr > 0 ? Math.floor(micro / price.outputIdr) : micro > 0 ? MAX_HELD_OUTPUT_TOKENS : 0);
   const unlimited = IGNORES_LIMIT.test(price.upstream || model);
   if (micro < 0 || affordable < (unlimited ? UNLIMITED_OUTPUT_TOKENS : 1)) return { ok: false };
 
   const wanted = unlimited ? Math.max(output || 0, UNLIMITED_OUTPUT_TOKENS) : output || DEFAULT_OUTPUT_TOKENS;
-  const maxOutput = affordable < (output || MAX_HELD_OUTPUT_TOKENS) ? Math.max(MIN_OUTPUT_TOKENS, affordable) : null;
+  // Without a balance the overshoot must stay within what is forgiven, or a package customer ends up in debt.
+  const least = micro > 0 ? MIN_OUTPUT_TOKENS : Math.min(MIN_OUTPUT_TOKENS, affordable + Math.floor((FORGIVEN_OVERSHOOT_TOKENS * 0.9) / packOutput));
+  const maxOutput = affordable < (output || MAX_HELD_OUTPUT_TOKENS) ? Math.max(least, affordable) : null;
   const id = crypto.randomUUID();
-  mine.set(id, { input, output: Math.min(wanted, maxOutput ?? wanted, MAX_HELD_OUTPUT_TOKENS), inputIdr: price.inputIdr, outputIdr: price.outputIdr, minMicro: price.minIdr * MICRO, until: Date.now() + HOLD_MS });
+  mine.set(id, { input, output: Math.min(wanted, maxOutput ?? wanted, MAX_HELD_OUTPUT_TOKENS), inputIdr: price.inputIdr, outputIdr: price.outputIdr, packInput, packOutput, minMicro: price.minIdr * MICRO, until: Date.now() + HOLD_MS });
   holds.set(userId, mine);
   return { ok: true, maxOutput, release() { mine.delete(id); if (!mine.size && holds.get(userId) === mine) holds.delete(userId); } };
 }
@@ -175,7 +178,8 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
     price = db.get(`SELECT * FROM storePrices WHERE kind = 'text' ORDER BY inputIdr + outputIdr DESC LIMIT 1`) || { inputIdr: 0, outputIdr: 0 };
   }
 
-  let left = total;
+  const need = packageTokens(price, promptTokens, completionTokens);
+  let left = need; // package tokens still to be paid
   let costMicro = 0;
   if (!price.isFree) {
     const subs = activeSubs(db, key.ownerId, at).filter(paysFor(price, "text"));
@@ -188,7 +192,7 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
     if (left > 0) {
       // Rp per 1M tokens × tokens = micro-rupiah, exactly. Split by the unpaid share.
       const full = promptTokens * price.inputIdr + completionTokens * price.outputIdr;
-      costMicro = Math.max(Math.round((full * left) / total), left === total ? (price.minIdr || 0) * MICRO : 0);
+      costMicro = Math.max(Math.round((full * left) / need), left === need ? (price.minIdr || 0) * MICRO : 0);
       const balance = Number(db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [key.ownerId])?.balanceMicro) || 0;
       // The last request of a package may overshoot it a little; do not put a package-only customer in debt for that.
       if (subs.length && balance <= 0 && left <= FORGIVEN_OVERSHOOT_TOKENS) costMicro = 0;
@@ -197,7 +201,7 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
   }
   db.run(
     `INSERT INTO storeUsage(userId, keyId, model, promptTokens, completionTokens, packageTokens, costMicro, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-    [key.ownerId, key.id, price.model || model || "unknown", promptTokens, completionTokens, price.isFree ? 0 : total - left, costMicro, at]
+    [key.ownerId, key.id, price.model || model || "unknown", promptTokens, completionTokens, price.isFree ? 0 : need - left, costMicro, at]
   );
 }
 

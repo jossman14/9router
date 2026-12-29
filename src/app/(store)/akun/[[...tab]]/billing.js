@@ -20,7 +20,7 @@ export function Overview({ me }) {
   const balance = me.user.balanceMicro;
   const fresh = !me.subs.length && balance <= 0;
   const days = lastDays(usage.data?.days || [], 7);
-  const perDay = days.reduce((n, d) => n + d.tokens, 0) / 7;
+  const perDay = days.reduce((n, d) => n + (d.packageTokens || 0), 0) / 7;
   const steps = [
     me.config.mail && ["Verifikasi email", me.user.emailVerified, null],
     ["Beli paket atau isi saldo", me.subs.length > 0 || balance !== 0, "/beli"],
@@ -56,6 +56,7 @@ export function Overview({ me }) {
           <Meter left={left} total={total} label="Token paket tersisa" className="mt-6" />
           <p className="mt-4 text-sm text-text-muted">
             {perDay > 0 ? `Dari ${tok(total)}. Cukup untuk sekitar ${Math.max(1, Math.round(left / perDay)).toLocaleString("id-ID")} hari dengan pemakaian seminggu terakhir.` : `Dari ${tok(total)}.`}
+            {" "}Model yang lebih mahal memotong lebih banyak; <Link className="font-semibold text-text-main underline underline-offset-4" href="/akun/katalog">lihat angka × tiap model</Link>.
           </p>
         </section>}
         <section className={`${panel} flex flex-col rounded-2xl p-6 sm:p-8`}>

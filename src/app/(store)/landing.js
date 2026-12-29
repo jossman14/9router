@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import Catalog, { brands, kindsOf, packageTerms } from "./catalog";
+import { usableModels } from "@/lib/store/catalog";
+import Catalog, { brands, kindsOf, packageTerms, tokenRange } from "./catalog";
 import { textSamples } from "./samples";
 import { amount, Art, Copy, Icon, Meter, Notice, panel, rp, StoreFooter, StoreHeader, KIND, tok, unitPrice } from "./ui";
 
@@ -42,7 +43,7 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
           {!canBuy && <Notice tone="info">{config.open ? "Pembelian belum dibuka. Kamu sudah bisa membuat akun." : "Pembelian sedang ditutup."}</Notice>}
         </div>
 
-        <Ways packages={packages.filter((p) => p.usable && p.maxQty > 0)} topupOpen={topupOpen} min={config.minTopupIdr} canBuy={canBuy} />
+        <Ways prices={prices} packages={packages.filter((p) => p.usable && p.maxQty > 0)} topupOpen={topupOpen} min={config.minTopupIdr} canBuy={canBuy} />
         <Catalog prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} pt-20`} />
         <Start origin={origin} model={prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} autoPay={config.autoPay} href={canBuy && user ? "/beli" : user ? "/akun" : "/daftar"} user={user} />
         <Questions autoPay={config.autoPay} />
@@ -62,7 +63,7 @@ function Stock({ stock, prices }) {
           <h2 className="label text-base text-text-muted">Token paket yang tersedia</h2>
           <p className="readout mt-2 text-[clamp(2.75rem,8vw,5rem)] leading-none text-primary">±{tok(rough(stock.tokens))}</p>
           {stock.share !== null && <Meter left={stock.share} total={1} label="Sisa persediaan bulan ini" className="mt-6" />}
-          <p className="mt-4 max-w-md text-sm text-text-muted">Perkiraan dari sisa persediaan bulan ini dan pemakaian 7 hari terakhir. Berlaku untuk {stock.models.length} model bertanda Paket.</p>
+          <p className="mt-4 max-w-md text-sm text-text-muted">Dari sisa persediaan bulan ini, untuk {stock.models.length} model bertanda Paket. Tiap model memotong token paket dengan jumlah berbeda.</p>
         </div>
       ) : (
         <div>
@@ -83,7 +84,7 @@ function Stock({ stock, prices }) {
   );
 }
 
-function Ways({ packages, topupOpen, min, canBuy }) {
+function Ways({ packages, prices, topupOpen, min, canBuy }) {
   if (!canBuy) return null;
   return (
     <section id="harga" className={`${wrap} pt-20`}>
@@ -92,11 +93,11 @@ function Ways({ packages, topupOpen, min, canBuy }) {
         {packages.length > 0 && (
           <div className={`${panel} rounded-3xl p-6 sm:p-8`}>
             <h3 className="text-xl">Paket</h3>
-            <p className="mt-1 text-text-muted">Jumlah token tetap dengan masa aktif. Untuk model bertanda Paket.</p>
+            <p className="mt-1 text-text-muted">Token paket dengan masa aktif, untuk model bertanda Paket. Model yang lebih mahal memotong lebih banyak.</p>
             <ul className="mt-5 divide-y divide-border-subtle border-t border-border-subtle">
               {packages.map((p) => (
                 <li key={p.id} className="flex flex-col gap-x-6 gap-y-3 py-5 sm:flex-row sm:items-center">
-                  <div className="min-w-0 flex-1"><p className="readout text-2xl sm:text-3xl">{amount(p.kind, p.tokenQuota)}</p><p className="mt-1 text-sm text-text-muted">{p.name}, {packageTerms(p).toLowerCase()}</p></div>
+                  <div className="min-w-0 flex-1"><p className="readout text-2xl sm:text-3xl">{amount(p.kind, p.tokenQuota)}{p.kind === "text" && " paket"}</p>{p.kind === "text" && <p className="mt-1 text-sm">{tokenRange(usableModels(prices, p).filter((m) => !m.isFree), p.tokenQuota)}</p>}<p className="mt-1 text-sm text-text-muted">{p.name}, {packageTerms(p).toLowerCase()}</p></div>
                   <div className="flex shrink-0 items-center justify-between gap-4"><p className="sm:text-right"><b className="tabular-nums">{rp(p.priceIdr)}</b><span className="block text-xs text-text-muted">{unitPrice(p)}</span></p><Link href={`/beli?paket=${p.id}`} className={pick}>Pilih<span className="sr-only"> paket {p.name}</span></Link></div>
                 </li>
               ))}
@@ -155,9 +156,9 @@ function Questions({ autoPay }) {
     ["Pilih paket atau saldo?", "Paket cocok kalau kamu memakai model bertanda Paket secara rutin. Saldo cocok untuk mencoba banyak model atau memakai sesekali, karena tidak kedaluwarsa."],
     ["Mana yang dipotong lebih dulu?", "Token paket yang paling cepat berakhir, lalu saldo. Model tanpa tanda Paket selalu memakai saldo."],
     ["Kapan pesanan aktif?", autoPay ? "Biasanya kurang dari satu menit setelah QRIS dibayar. Halaman pesanan berubah sendiri, tidak perlu mengirim bukti." : "Setelah pembayaranmu diperiksa. Statusnya terlihat di halaman pesanan."],
-    ["Bagaimana token dihitung?", "Token yang kamu kirim (input) dan yang dijawab model (output) dijumlahkan. Angkanya dari laporan penyedia model, atau diperkirakan kalau penyedia tidak melaporkannya. Semua permintaan tercatat di halaman pemakaian."],
+    ["Bagaimana token dihitung?", "Token yang kamu kirim (input) dan yang dijawab model (output) dihitung terpisah. Dengan saldo, keduanya dibayar menurut harga model. Dengan paket, keduanya dikalikan angka × model itu: ×2 berarti 1.000 token memotong 2.000 token paket. Angkanya dari laporan penyedia model, atau diperkirakan kalau penyedia tidak melaporkannya. Semua permintaan tercatat di halaman pemakaian."],
     ["Kalau habis di tengah jalan?", "Permintaan berikutnya ditolak dengan pesan yang jelas. Tidak ada tagihan otomatis."],
-    ["Apakah harga model bisa berubah?", "Bisa, karena mengikuti penyedia model. Yang berlaku adalah harga di daftar model saat permintaan dikirim. Token paket yang sudah kamu beli tidak berkurang."],
+    ["Apakah harga model bisa berubah?", "Bisa, karena mengikuti penyedia model. Yang berlaku adalah harga di daftar model saat permintaan dikirim. Kalau harga penyedia berubah, jumlah token paket yang dipotong model itu ikut berubah; sisa paketmu tetap."],
   ];
   return (
     <section id="tanya" className={`${wrap} grid gap-12 py-20 lg:grid-cols-[1fr_1.5fr]`}>

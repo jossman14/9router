@@ -8,6 +8,7 @@ import { modelKind } from "open-sse/providers/models/schema.js";
 import { getProviderConnections, getProviderNodes } from "../localDb.js";
 import { getAdapter } from "../db/driver.js";
 import { settleVideoJob } from "./billing.js";
+import { ALLOWANCE_COST, packRate } from "./catalog.js";
 import { getStoreConfig, StoreError } from "./config.js";
 import { kieAccount, kieData, readKieCredit } from "./kieCredit.js";
 import { getStock } from "./stock.js";
@@ -97,8 +98,9 @@ export function kieOffers(records, rate, { creditUsd = Infinity, chat = PROVIDER
  * The rows to sell. `offers`: text `{ model, upstream, label, input, output, min }` in rupiah
  * of cost per 1M tokens; media `{ kind, id, upstream, label, cost, unitPer, maxSeconds }`.
  * `own`: text offers from the seller's own account, which win over a resold copy and may be used by packages.
+ * `rate`: rupiah per dollar, to work out how many package tokens a model uses.
  */
-export function buildRows(offers, own, markup) {
+export function buildRows(offers, own, markup, rate = 0) {
   const best = new Map();
   const sellable = (o) => o.input > 0 && o.output > 0 && Math.max(o.input, o.output) * (1 + markup / 100) <= MAX_IDR;
   const resold = offers.filter((o) => isText(o) && !SKIP.test(o.id) && sellable(o));
@@ -113,6 +115,8 @@ export function buildRows(offers, own, markup) {
   const rows = new Map([...best, ...mine].map(([model, o]) => [model, {
     ...perTokens, model, label: o.label || "", upstream: o.upstream, costInputIdr: Math.ceil(o.input), costOutputIdr: Math.ceil(o.output),
     inputIdr: priced(o.input, markup), outputIdr: priced(o.output, markup), minIdr: priced(o.min || 0, markup), balanceOnly: mine.has(model) ? 0 : 1,
+    // The allowance is bought at a discount; a resold model costs its full price.
+    ...(rate > 0 && Object.fromEntries([["packInput", o.input], ["packOutput", o.output]].map(([k, idr]) => [k, packRate((idr / rate) * (mine.has(model) ? ALLOWANCE_COST : 1))]))),
   }]));
   for (const o of offers.filter((x) => !isText(x))) {
     const model = aliasOf(o.id);
@@ -233,7 +237,8 @@ async function sync() {
   const stock = config.sellOwn ? await getStock() : null;
   // Also when sold out: customers with a package still use them; createOrder stops new sales.
   const own = (rate && stock?.offers || []).map((o) => ({ ...o, input: o.input * rate, output: o.output * rate }));
-  const rows = buildRows(loaded.flatMap((l) => l.offers), own, config.markupPct);
+  const offers = loaded.flatMap((l) => l.offers);
+  const rows = buildRows(offers, own, config.markupPct, rate);
 
   const at = new Date().toISOString();
   const kept = loaded.filter((l) => l.status === "failed" && l.prefix).map((l) => `${l.prefix}/`); // no answer: leave its prices as they are
@@ -243,16 +248,22 @@ async function sync() {
     const existing = new Map(db.all(`SELECT model, auto, upstream FROM storePrices`).map((r) => [r.model, r]));
     for (const r of rows) {
       const old = existing.get(r.model);
-      if (old && (!old.auto || (ownKept && old.upstream?.startsWith(ownKept)))) continue;
+      if (old && ownKept && old.upstream?.startsWith(ownKept)) continue;
+      if (old && !old.auto) continue;
       db.run(
-        `INSERT INTO storePrices(model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, costInputIdr, costOutputIdr, upstream, balanceOnly, auto, isActive, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
+        `INSERT INTO storePrices(model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, costInputIdr, costOutputIdr, packInput, packOutput, upstream, balanceOnly, auto, isActive, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
          ON CONFLICT(model) DO UPDATE SET label = excluded.label, kind = excluded.kind, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr, minIdr = excluded.minIdr,
            unitIdr = excluded.unitIdr, unitPer = excluded.unitPer, maxSeconds = excluded.maxSeconds,
-           costInputIdr = excluded.costInputIdr, costOutputIdr = excluded.costOutputIdr, upstream = excluded.upstream, balanceOnly = excluded.balanceOnly, isActive = 1 - COALESCE(storePrices.hidden, 0), updatedAt = excluded.updatedAt`,
-        [r.model, r.label.slice(0, 80), r.kind, r.inputIdr, r.outputIdr, r.minIdr, r.unitIdr, r.unitPer, r.maxSeconds, r.costInputIdr, r.costOutputIdr, r.upstream, r.balanceOnly, at]);
+           costInputIdr = excluded.costInputIdr, costOutputIdr = excluded.costOutputIdr, packInput = excluded.packInput, packOutput = excluded.packOutput, upstream = excluded.upstream, balanceOnly = excluded.balanceOnly, isActive = 1 - COALESCE(storePrices.hidden, 0), updatedAt = excluded.updatedAt`,
+        [r.model, r.label.slice(0, 80), r.kind, r.inputIdr, r.outputIdr, r.minIdr, r.unitIdr, r.unitPer, r.maxSeconds, r.costInputIdr, r.costOutputIdr, r.packInput ?? null, r.packOutput ?? null, r.upstream, r.balanceOnly, at]);
     }
     const names = new Set(rows.map((r) => r.model));
     for (const [model, old] of existing) {
+      if (!old.auto && old.upstream) { // the seller's price stays; what the model costs at its own source does not
+        const from = (list) => list.filter((o) => o.upstream === old.upstream);
+        const [r] = buildRows(from(offers), from(own), config.markupPct, rate);
+        if (r) db.run(`UPDATE storePrices SET costInputIdr = ?, costOutputIdr = ?, minIdr = ?, packInput = ?, packOutput = ? WHERE model = ?`, [r.costInputIdr, r.costOutputIdr, r.minIdr, r.packInput ?? null, r.packOutput ?? null, model]);
+      }
       if (old.auto && !names.has(model) && !kept.some((p) => old.upstream?.startsWith(p))) db.run(`UPDATE storePrices SET isActive = 0 WHERE model = ?`, [model]);
     }
     const providers = Object.fromEntries(loaded.map((l) => [l.name, {
