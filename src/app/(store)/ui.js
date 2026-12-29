@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { cn } from "@/shared/utils/cn";
 import ThemeToggle from "@/shared/components/ThemeToggle";
@@ -72,6 +72,30 @@ export const when = (iso) => iso ? new Date(iso).toLocaleString("id-ID", { day: 
 export const field = "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-text-main placeholder:text-text-subtle focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-text-main sm:text-sm";
 export const panel = "rounded-xl border border-border bg-surface";
 
+const COUNT_MS = 650;
+/** A number that runs to its new value instead of jumping. `format` must be a stable function. */
+export function Count({ value, format = tok, from = value }) {
+  const box = useRef(null);
+  const at = useRef(from);
+  useLayoutEffect(() => {
+    const start = at.current;
+    const show = (n) => { at.current = n; box.current.textContent = format(n); };
+    if (start === value || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return show(value);
+    let frame;
+    let began;
+    const step = (now) => {
+      began ??= now;
+      const t = Math.min(1, (now - began) / COUNT_MS);
+      show(t === 1 ? value : Math.round(start + (value - start) * (1 - (1 - t) ** 3)));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    show(start);
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value, format]);
+  return <><span ref={box} aria-hidden="true">{format(value)}</span><span className="sr-only">{format(value)}</span></>;
+}
+
 export function Field({ label, hint, children }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm font-medium">
@@ -99,7 +123,12 @@ export function Notice({ tone = "danger", children }) {
 }
 
 export function Loading({ what }) {
-  return <p role="status" className="py-10 text-sm text-text-muted">Memuat {what}…</p>;
+  return (
+    <div role="status" className="flex max-w-xl flex-col gap-3 py-6">
+      <p className="text-sm text-text-muted">Memuat {what}…</p>
+      {["w-2/3", "w-full", "w-4/5"].map((w) => <span key={w} aria-hidden="true" className={cn("wait h-4 rounded bg-surface-3", w)} />)}
+    </div>
+  );
 }
 
 export function LoadError({ error, reload }) {
@@ -121,7 +150,7 @@ export function Copy({ text, label = "Salin", className }) {
       }}
       className={cn("h-10 shrink-0 rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-2", className)}
     >
-      <span aria-live="polite">{done ? "Tersalin" : label}</span>
+      <span aria-live="polite">{done ? <span className="pop">Tersalin</span> : label}</span>
     </button>
   );
 }
@@ -184,10 +213,10 @@ const headLink = "flex h-11 items-center rounded-lg px-3 text-sm font-semibold h
 const headButton = "flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover";
 
 /** `links` are the places on this page; `action` is the one button for someone signed in. */
-export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"], next }) {
+export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"], next, onYellow }) {
   const back = next ? `?next=${encodeURIComponent(next)}` : "";
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-bg">
+    <header className={cn("sticky top-0 z-30 border-b border-border bg-bg text-text-main", onYellow && "head-start")}>
       <a href="#isi" className="absolute left-4 top-2 z-10 -translate-y-20 rounded-lg bg-text-main px-4 py-3 text-sm font-semibold text-bg focus:translate-y-0">Langsung ke isi</a>
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-1 px-4 sm:px-6">
         <div className="mr-auto flex items-center gap-6"><Logo name={name} />
@@ -205,13 +234,19 @@ export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"]
   );
 }
 
+const footLink = "inline-flex min-h-11 items-center hover:text-text-main hover:underline hover:underline-offset-4";
+
 export function StoreFooter({ name, contact }) {
   return (
-    <footer className="border-t border-border">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-8 text-sm text-text-muted sm:px-6">
-        <span className="wide mr-auto text-base text-text-main">{name}</span>
-        {contact && <span>Kontak: {contact}</span>}
-        <Link className="flex h-11 items-center underline underline-offset-4" href="/ketentuan">Ketentuan dan privasi</Link>
+    <footer className="ink overflow-hidden">
+      <div className="mx-auto max-w-7xl px-4 pt-12 text-sm text-text-muted sm:px-6 lg:pt-16">
+        <div className="flex flex-wrap items-start justify-between gap-x-12 gap-y-6">
+          <div><p className="max-w-xs text-lg font-semibold text-text-main">Isi dulu, pakai sampai habis.</p>{contact && <p className="mt-2">Kontak: {contact}</p>}</div>
+          <nav aria-label="Halaman lain" className="flex flex-wrap gap-x-6">
+            <Link className={footLink} href="/beli">Beli token</Link><Link className={footLink} href="/#model">Model dan harga</Link><Link className={footLink} href="/akun">Akun</Link><Link className={footLink} href="/ketentuan">Ketentuan dan privasi</Link>
+          </nav>
+        </div>
+        <p className="wide mt-8 -mb-[.17em] select-none whitespace-nowrap text-[clamp(5rem,24vw,21rem)] leading-none text-primary">{name}</p>
       </div>
     </footer>
   );
@@ -219,10 +254,10 @@ export function StoreFooter({ name, contact }) {
 
 export function Segments({ label, options, value, onChange }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap rounded-lg border border-border bg-surface p-1">
+    <div role="group" aria-label={label} className="seg flex flex-wrap rounded-xl border border-border bg-surface p-1">
       {options.map(([id, text]) => (
         <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
-          className="h-10 rounded-md px-4 text-sm font-medium text-text-muted hover:text-text-main aria-pressed:bg-text-main aria-pressed:text-bg">{text}</button>
+          className="h-10 rounded-md px-4 text-sm font-medium text-text-muted hover:text-text-main">{text}</button>
       ))}
     </div>
   );

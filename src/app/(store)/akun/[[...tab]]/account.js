@@ -16,8 +16,8 @@ function NavLink({ tab, current, badge }) {
   const on = tab.id === current;
   return (
     <Link href={`/akun/${tab.id}`} aria-current={on ? "page" : undefined}
-      className={cn("flex h-11 items-center gap-3 rounded-lg px-3 text-sm lg:h-9", on ? "bg-text-main font-semibold text-bg" : "text-text-muted hover:bg-surface-2 hover:text-text-main")}>
-      <Icon name={tab.icon} />{tab.label}
+      className={cn("group flex h-11 items-center gap-3 rounded-lg px-3 text-sm lg:h-10", on ? "bg-text-main font-semibold text-bg" : "text-text-muted hover:bg-surface-2 hover:text-text-main")}>
+      <Icon name={tab.icon} className="transition-transform duration-200 group-hover:scale-110" />{tab.label}
       {badge > 0 && <span className="ml-auto rounded-md bg-primary px-1.5 text-xs font-bold leading-5 text-on-primary">{badge}<span className="sr-only"> menunggu dibayar</span></span>}
     </Link>
   );
@@ -35,7 +35,7 @@ function Nav({ current, me, onLogout }) {
           {shown.filter((t) => t.group === g).map((t) => <NavLink key={t.id} tab={t} current={current} badge={t.id === "pesanan" ? me?.pendingOrders : 0} />)}
         </div>
       ))}
-      <button type="button" onClick={onLogout} className="flex h-11 w-full items-center gap-3 lg:h-9 rounded-lg px-3 text-sm text-text-muted hover:bg-surface-2 hover:text-text-main"><Icon name="logout" />Keluar</button>
+      <button type="button" onClick={onLogout} className="flex h-11 w-full items-center gap-3 lg:h-10 rounded-lg px-3 text-sm text-text-muted hover:bg-surface-2 hover:text-text-main"><Icon name="logout" />Keluar</button>
     </>
   );
 }
@@ -53,7 +53,7 @@ export default function Account({ tab }) {
       <StoreHeader name={me?.config.storeName || "Setrum"} user action={["/beli", "Beli token"]} />
       <div className="mx-auto grid max-w-7xl gap-x-10 px-4 pb-28 sm:px-6 lg:grid-cols-[232px_1fr] lg:pb-16">
         <nav aria-label="Akun" className="sticky top-16 hidden max-h-[calc(100dvh-4rem)] self-start overflow-y-auto py-6 lg:block">
-          {me && (
+          {me && tab !== "" && (
             <div className="ink mb-6 rounded-xl p-4">
               <p className="text-xs text-text-muted">Token paket</p>
               <p className="readout text-xl">{tok(text.left)}</p>
@@ -64,10 +64,10 @@ export default function Account({ tab }) {
           <Nav current={tab} me={me} onLogout={logout} />
         </nav>
         <main id="isi" className="min-w-0 py-6 lg:py-8">
-          <h1 className="mb-6 text-3xl">{current.label}</h1>
+          <h1 className="rise mb-6 text-3xl sm:text-4xl">{current.label}</h1>
           {me?.user.mustVerify && <VerifyBanner email={me.user.email} />}
           {me?.config.announcement && <div className="mb-6"><Notice tone="info">{me.config.announcement}</Notice></div>}
-          {me ? <View me={me} reloadMe={reload} /> : error ? <LoadError error={error} reload={reload} /> : <Loading what="akun" />}
+          {me ? <div key={tab} className="enter"><View me={me} reloadMe={reload} /></div> : error ? <LoadError error={error} reload={reload} /> : <Loading what="akun" />}
         </main>
       </div>
 

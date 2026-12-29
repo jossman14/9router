@@ -16,7 +16,7 @@ export function AuthFrame({ title, children, foot }) {
         <Art name="colok" size={480} eager className="plug-in mx-auto w-full max-w-md" />
         <p className="wide max-w-lg text-5xl leading-[1.02]">Bayar di muka. Pakai sampai habis.</p>
       </aside>
-      <main id="isi" className="mx-auto flex w-full max-w-md flex-col justify-center px-5 py-10">
+      <main id="isi" className="mx-auto rise flex w-full max-w-md flex-col justify-center px-5 py-10">
         <div className="mb-8 lg:hidden"><Logo name={name} /></div>
         <h1 className="text-3xl">{title}</h1>
         <div className="mt-6 flex flex-col gap-4">{typeof children === "function" ? children(data?.config) : children}</div>

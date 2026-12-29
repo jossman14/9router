@@ -1153,6 +1153,13 @@ describe("package tokens per model", () => {
     expect(packageTokens({ inputIdr: 20_000, outputIdr: 60_000 }, 1, 1)).toBe(80);
   });
 
+  it("shows a readable name for a model without a label", async () => {
+    const { modelName } = await import("@/lib/store/catalog.js");
+    const names = { "glm-5-4": "GLM 5.4", "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash 1017", "deepseek-v4-pro-0813": "DeepSeek V4 Pro 0813", "gpt-oss-20b": "GPT OSS 20B", "kimi-k2-7-code": "Kimi K2.7 Code", "occ/beam": "Beam" };
+    for (const [model, name] of Object.entries(names)) expect(modelName({ model, label: model.includes("glm") ? model : "" })).toBe(name);
+    expect(modelName({ model: "x-1", label: "Pilihan toko" })).toBe("Pilihan toko");
+  });
+
   it("counts what a customer has left in tokens of each model", async () => {
     const { tokensLeft } = await import("@/lib/store/catalog.js");
     const model = { model: "m", kind: "text", inputIdr: 1000, outputIdr: 5000, minIdr: 0, packInput: 2, packOutput: 6 }; // 3:1 → ×3, Rp2.000 per 1M

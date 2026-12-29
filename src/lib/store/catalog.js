@@ -1,6 +1,12 @@
 // What a purchase can be spent on. Shared by the shop, the order check and billing,
 // so nothing is sold that no model would accept.
 
+const CASED = { gpt: "GPT", oss: "OSS", glm: "GLM", hy4: "HY4", deepseek: "DeepSeek", minimax: "MiniMax", mimo: "MiMo" };
+/** The name to show: the seller's label, or the id made readable ("glm-5-4" → "GLM 5.4"). */
+export const modelName = ({ label, model }) => (label && label !== model ? label
+  : model.split("/").pop().replace(/(\d)-(\d)(?=-|$)/g, "$1.$2").split("-").filter(Boolean)
+    .map((w) => CASED[w] || (/^[a-z]?\d/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(" "));
+
 /**
  * Does a package pay for this model? One without a model list covers the seller's own
  * stock only: resold models cost real money per token, some of them hundreds of times

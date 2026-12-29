@@ -64,17 +64,76 @@
 
 /* Segments, like the display of a prepaid electricity meter. */
 .store .meter { background: var(--meter-track); mask-image: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px); }
-.store .meter > span { display: block; height: 100%; background: var(--meter); transition: width .5s cubic-bezier(.2, .8, .2, 1); }
+.store .meter > span { display: block; height: 100%; background: var(--meter); transition: width .6s var(--ease); }
 
 .store summary { cursor: pointer; list-style: none; }
 .store summary::-webkit-details-marker { display: none; }
 .store dialog::backdrop { background: rgb(0 0 0 / .5); }
 .store section[id] { scroll-margin-top: 5rem; }
-/* Once, on arrival: the plug moves in and the headline settles. */
-.store .rise { animation: rise .6s cubic-bezier(.2, .8, .2, 1) both; }
-.store .plug-in { animation: plug-in .8s cubic-bezier(.2, .8, .2, 1) both; }
+
+/* ---- Movement. Everything answers something: arriving, scrolling, pressing or a changed number. Nothing loops except loading. */
+.store {
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  interpolate-size: allow-keywords;
+}
+.store :is(a, button, summary, label, tr) { transition: background-color .18s, color .18s, border-color .18s, box-shadow .25s, opacity .18s, transform .25s var(--ease); }
+.store :is(a, button):active:not(:disabled) { transform: scale(.97); }
+.store .lift { transition: transform .3s var(--ease), box-shadow .3s var(--ease), border-color .2s; }
+@media (hover: hover) { .store .lift:hover { transform: translateY(-4px); border-color: var(--color-text-main); box-shadow: 0 18px 32px -22px rgb(0 0 0 / .45); } }
+
+.store .rise { animation: rise .6s var(--ease) backwards; }
+.store .plug-in { animation: plug-in .8s var(--ease) backwards; }
+.store .meter > span { animation: fill .9s var(--ease) backwards; }
+.store .sprout { transform-origin: bottom; animation: sprout .6s var(--ease) backwards; }
+.store .pop { display: inline-block; animation: pop .3s var(--ease); }
+.store .wait { animation: wait 1.2s ease-in-out infinite alternate; }
+/* A page of the account: its blocks arrive one after another. */
+.store .enter > * > * { animation: rise .45s var(--ease) backwards; }
+.store .enter > * > :nth-child(2) { animation-delay: .05s; }
+.store .enter > * > :nth-child(3) { animation-delay: .1s; }
+.store .enter > * > :nth-child(n + 4) { animation-delay: .15s; }
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
 @keyframes plug-in { from { opacity: 0; transform: translate(48px, 24px) rotate(4deg); } }
+@keyframes fill { from { width: 0; } }
+@keyframes sprout { from { transform: scaleY(0); } }
+@keyframes pop { from { opacity: 0; transform: scale(.6); } }
+@keyframes wait { from { opacity: .45; } }
+
+/* The hero meter leans towards the pointer. */
+.store .tilt { transform: perspective(900px) rotateX(calc(var(--y, 0) * -7deg)) rotateY(calc(var(--x, 0) * 9deg)); transition: transform .4s var(--ease); }
+
+/* Opening an answer or a package slides instead of jumping. */
+.store details::details-content { height: 0; overflow: clip; transition: height .3s var(--ease), content-visibility .3s allow-discrete; }
+.store details[open]::details-content { height: auto; }
+.store summary .material-symbols-outlined { transition: rotate .3s var(--ease); }
+
+/* The mark behind the chosen option slides to the next one. Older browsers colour the button itself. */
+.store .seg > [aria-pressed="true"] { background: var(--seg, var(--color-text-main)); color: var(--seg-text, var(--color-bg)); }
+@supports (anchor-scope: --seg) {
+  .store .seg { position: relative; isolation: isolate; anchor-scope: --seg; }
+  .store .seg > [aria-pressed="true"] { anchor-name: --seg; background: none; }
+  .store .seg::before {
+    content: ""; position: absolute; z-index: -1; position-anchor: --seg; border-radius: .5rem; background: var(--seg, var(--color-text-main));
+    top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height); transition: top .35s var(--ease), left .35s var(--ease), width .35s var(--ease);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.landing) { scroll-behavior: smooth; }
+  /* Tied to the scroll itself, without a script. Browsers that lack it show everything at once. */
+  @supports (animation-timeline: view()) {
+    .store .reveal { animation: reveal linear both; animation-timeline: view(); animation-range: entry 0px entry 240px; }
+    .store .cable { transform-origin: top; animation: cable linear both; animation-timeline: view(); animation-range: entry 100% cover 50%; }
+    /* The front page's header belongs to the yellow field until the page moves. */
+    .store .head-start { animation: head linear both; animation-timeline: scroll(root); animation-range: 0px 140px; }
+  }
+}
+@keyframes reveal { from { opacity: 0; transform: translateY(48px); } }
+@keyframes cable { from { transform: scaleY(0); } }
+@keyframes head {
+  from { background: #ffcb05; border-color: #ffcb05; --color-text-main: #17181c; --color-text-muted: #3d3a24; --color-surface-2: #f2bd00; --color-primary: #17181c; --color-primary-hover: #33343a; --color-on-primary: #ffcb05; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .store * { transition: none !important; animation: none !important; }
+  .store *, .store *::before, .store ::details-content { transition: none !important; animation: none !important; }
+  .store .tilt { transform: none; }
 }

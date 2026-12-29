@@ -1,15 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { modelTokens, packRates } from "@/lib/store/catalog";
+import { modelName, modelTokens, packRates } from "@/lib/store/catalog";
 import { amount, field, KIND, panel, rp, Segments, tok, unitName } from "./ui";
 
 const FEW = 10;
 // [start of the model id, brand]; the first match wins.
 const BRANDS = [["claude", "Claude"], ["gpt-image", "GPT Image"], ["gpt-4o-image", "GPT Image"], ["gpt", "GPT"], ["gemini", "Gemini"], ["veo", "Google"], ["imagen", "Google"], ["nano-banana", "Google"], ["deepseek", "DeepSeek"], ["kimi", "Kimi"], ["glm", "GLM"], ["grok", "Grok"], ["qwen", "Qwen"], ["wan", "Wan"], ["happywan", "Wan"], ["z-image", "Z-Image"], ["minimax", "MiniMax"], ["hailuo", "MiniMax"], ["mimo", "MiMo"], ["muse", "Muse"], ["gemma", "Gemma"], ["nemotron", "Nemotron"], ["hy4", "Hunyuan"], ["mistral", "Mistral"], ["seed", "ByteDance"], ["bytedance", "ByteDance"], ["flux", "Flux"], ["ideogram", "Ideogram"], ["kling", "Kling"], ["pixverse", "PixVerse"], ["ltx", "LTX"], ["vidu", "Vidu"], ["magi", "Magi"], ["happyhorse", "HappyHorse"], ["elevenlabs", "ElevenLabs"], ["suno", "Suno"], ["ace-", "ACE"]];
-const brandOf = (p) => { const id = p.model.split("/").pop(); return BRANDS.find(([start]) => id.startsWith(start))?.[1] || "Lainnya"; };
+export const brandOf = (p) => { const id = p.model.split("/").pop(); return BRANDS.find(([start]) => id.startsWith(start))?.[1] || "Lainnya"; };
 /** Brands on sale and how many models each has, in the order above. */
 export const brands = (prices) => [...new Set(BRANDS.map(([, name]) => name)), "Lainnya"].map((name) => [name, prices.filter((p) => brandOf(p) === name).length]).filter(([, n]) => n);
+/** The dearest model of each maker, dearest first: the ones people ask about. */
+export const flagships = (models) => [...models].sort((a, b) => modelTokens(a, 1e6) - modelTokens(b, 1e6) || b.model.localeCompare(a.model))
+  .filter((m, i, all) => brandOf(m) !== "Lainnya" && all.findIndex((x) => brandOf(x) === brandOf(m)) === i);
 /** Kinds that have at least one model on sale. */
 export const kindsOf = (prices) => Object.keys(KIND).filter((k) => prices.some((p) => p.kind === k));
 
@@ -34,12 +37,12 @@ function priceCells(p, freeDaily) {
   return [<>{rp(p.unitIdr)} per {unitName(p.kind, p.unitPer)}{notes.length > 0 && <span className="block text-xs text-text-muted">{notes.join(" ")}</span>}</>];
 }
 
-export default function Catalog({ prices, freeDaily, className, heading = true }) {
+export default function Catalog({ prices, freeDaily, className, heading = true, startBrand = "" }) {
   const [q, setQ] = useState("");
-  const [picked, setKind] = useState("text");
-  const [brandPick, setBrand] = useState("");
+  const [picked, setKind] = useState(() => prices.find((p) => startBrand && brandOf(p) === startBrand)?.kind || "text");
+  const [brandPick, setBrand] = useState(startBrand);
   const [all, setAll] = useState(!heading);
-  const match = prices.filter((p) => `${p.model} ${p.label || ""} ${brandOf(p)} ${KIND[p.kind]}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const match = prices.filter((p) => `${p.model} ${modelName(p)} ${brandOf(p)} ${KIND[p.kind]}`.toLowerCase().includes(q.trim().toLowerCase()));
   const kinds = kindsOf(prices);
   // A search that only finds another kind moves there instead of showing nothing.
   const kind = [picked, ...kinds].find((k) => match.some((p) => p.kind === k)) || (kinds.includes(picked) ? picked : kinds[0]);
@@ -53,8 +56,8 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
   return (
     <section id="model" className={className}>
       <div>
-        {heading && <h2 className="text-3xl sm:text-4xl">Model dan harga</h2>}
-        <p className={`${heading ? "mt-2 " : ""}max-w-prose text-text-muted`}>{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}{text && prices.some(packable) && " Angka × adalah jumlah token paket yang terpotong per 1 token."}</p>
+        {heading && <h2 className="reveal text-4xl leading-[1.02] sm:text-5xl lg:text-6xl">Model dan harga</h2>}
+        <p className={`${heading ? "mt-4 " : ""}max-w-prose text-text-muted`}>{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}{text && prices.some(packable) && " Angka × adalah jumlah token paket yang terpotong per 1 token."}</p>
       </div>
       {!prices.length ? <p className={`${panel} mt-6 p-6 text-text-muted`}>Daftar model sedang disiapkan.</p> : (
         <>
@@ -78,7 +81,7 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
                   return (
                     <tr key={p.model} className="border-b border-border-subtle last:border-0 hover:bg-surface-2">
                       <th scope="row" className="px-4 py-3 font-normal sm:px-6">
-                        <span className="font-semibold">{p.label || p.model}</span>
+                        <span className="font-semibold">{modelName(p)}</span>
                         {inPackage && packable(p) && <span className="ml-2 rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-on-primary">Paket</span>}
                         <span className="block break-all font-mono text-xs text-text-muted">{p.model}</span>
                       </th>
@@ -98,8 +101,6 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
   );
 }
 
-const nameOf = (p) => p.label || p.model;
-
 /** Models with the tokens each one comes to; `rows` are [model id, name, note, tokens]. */
 export const TokenList = ({ rows }) => (
   <ul className="grid gap-x-10 text-sm sm:grid-cols-2">
@@ -114,13 +115,13 @@ export const TokenList = ({ rows }) => (
 
 /** What a text package comes to for each model it covers: the dearer the model, the fewer tokens. */
 export function PackageTokens({ models, quota }) {
-  const rows = models.map((p) => [p.model, nameOf(p), packRates(p).map(times).join(" input, ") + " output", modelTokens(p, quota)]).sort((a, b) => b[3] - a[3]);
+  const rows = models.map((p) => [p.model, modelName(p), packRates(p).map(times).join(" input, ") + " output", modelTokens(p, quota)]).sort((a, b) => b[3] - a[3]);
   return <TokenList rows={rows} />;
 }
 
 /** The models that get the fewest and the most tokens out of a package, as text. */
 export function tokenRange(models, quota) {
-  const got = models.map((p) => [modelTokens(p, quota), nameOf(p)]).sort((a, b) => a[0] - b[0]);
+  const got = models.map((p) => [modelTokens(p, quota), modelName(p)]).sort((a, b) => a[0] - b[0]);
   if (!got.length) return "";
   const [least, most] = [got[0], got.at(-1)].map(([n, name]) => `±${tok(n)} token ${name}`);
   return least === most ? least : `Dari ${least} sampai ${most}`;

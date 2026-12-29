@@ -3,9 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { balanceTokens, usableModels } from "@/lib/store/catalog";
+import { balanceTokens, modelName, usableModels } from "@/lib/store/catalog";
 import { PackageTokens, packageTerms, tokenRange } from "../catalog";
-import { amount as amountOf, api, field, Field, Icon, KIND, Notice, panel, rp, Segments, StoreFooter, StoreHeader, tok, unitPrice, useAction, VerifyBanner } from "../ui";
+import { amount as amountOf, api, field, Field, Count, Icon, KIND, Notice, panel, rp, Segments, StoreFooter, StoreHeader, tok, unitPrice, useAction, VerifyBanner } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
 const box = "rounded-2xl border border-border bg-surface has-checked:border-text-main has-checked:ring-1 has-checked:ring-text-main has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-text-main";
@@ -51,7 +51,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
           {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
           {closed && <Notice tone="info">{closed}</Notice>}
         </div>
-        <form onSubmit={submit} className="mt-6 grid gap-8 lg:grid-cols-[1fr_320px]">
+        <form onSubmit={submit} className="rise mt-6 grid gap-8 lg:grid-cols-[1fr_320px]">
           <div className="flex min-w-0 flex-col gap-10">
             <fieldset>
               <legend className="mb-3 text-lg font-bold">Cara bayar</legend>
@@ -75,7 +75,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
               {way === "paket" && pkg && <Stepper value={qty} max={pkg.maxQty} onChange={setQty} name={pkg.name} />}
             </div>
             {total < full && <p className="mt-3 flex justify-between text-sm"><span>Potongan pelanggan setia {user.discountPct}%</span><span className="tabular-nums">-{rp(full - total)}</span></p>}
-            <p className="mt-3 flex items-baseline justify-between border-t border-dashed border-border pt-3"><span className="text-sm text-text-muted">Total</span><span className="readout text-2xl" aria-live="polite">{rp(total)}</span></p>
+            <p className="mt-3 flex items-baseline justify-between border-t border-dashed border-border pt-3"><span className="text-sm text-text-muted">Total</span><span className="readout text-2xl" aria-live="polite"><Count value={total} format={rp} /></span></p>
             {error && <div className="mt-3"><Notice>{error}</Notice></div>}
             <Button type="submit" size="lg" fullWidth className="mt-4" loading={busy} disabled={!!closed || user?.mustVerify || (way === "paket" && (!pkg || !canBuy(pkg)))}>
               {!user ? "Daftar dan bayar" : user.mustVerify ? "Verifikasi email dulu" : config.autoPay ? "Bayar dengan QRIS" : "Buat pesanan"}
@@ -113,7 +113,7 @@ function PackageChoice({ packages, prices, value, qty, onChange }) {
       {!packages.length && <p className="text-text-muted">Belum ada paket yang dijual.</p>}
       <div className="flex flex-col gap-3">
         {packages.filter((p) => p.kind === kind).map((p) => (
-          <div key={p.id} className={box}>
+          <div key={p.id} className={`${box} transition-[border-color,box-shadow] duration-200`}>
             <label className={`${option} gap-4 p-5`}>
               <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!canBuy(p)} onChange={() => onChange(p.id)} />
               <span className="flex min-w-0 flex-1 flex-col justify-between gap-x-6 gap-y-2 sm:flex-row">
@@ -127,7 +127,7 @@ function PackageChoice({ packages, prices, value, qty, onChange }) {
           </div>
         ))}
       </div>
-      {chosen && canBuy(chosen) && chosen.kind === kind && kind !== "text" && <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).map((m) => m.label || m.model).join(", ")}.</p>}
+      {chosen && canBuy(chosen) && chosen.kind === kind && kind !== "text" && <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).map((m) => modelName(m)).join(", ")}.</p>}
     </fieldset>
   );
 }
@@ -162,7 +162,7 @@ function TopupChoice({ min, prices, value, onChange }) {
       <div className="mt-4 max-w-xs"><Field label="Nominal lain" hint={`Paling sedikit ${rp(min)}.`}><input className={field} type="number" inputMode="numeric" min={min} step="1000" required value={value} onChange={(e) => onChange(e.target.value)} /></Field></div>
       {m && (
         <div className={`${panel} mt-6 rounded-2xl p-5`}>
-          <div className="max-w-xs"><Field label="Kira-kira dapat berapa?"><select className={field} value={model} onChange={(e) => setModel(e.target.value)}>{paid.map((p) => <option key={p.model} value={p.model}>{p.label || p.model}</option>)}</select></Field></div>
+          <div className="max-w-xs"><Field label="Kira-kira dapat berapa?"><select className={field} value={model} onChange={(e) => setModel(e.target.value)}>{paid.map((p) => <option key={p.model} value={p.model}>{modelName(p)}</option>)}</select></Field></div>
           <p className="readout mt-4 text-3xl">±{tok(balanceTokens(m, amount))} token</p>
           <p className="mt-1 text-sm text-text-muted">Perkiraan untuk 3 token input per 1 token output.{m.minIdr > 0 && ` Model ini menagih paling sedikit ${rp(m.minIdr)} per permintaan, jadi permintaan pendek lebih boros.`}</p>
         </div>

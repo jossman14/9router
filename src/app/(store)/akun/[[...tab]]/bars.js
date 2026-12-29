@@ -25,7 +25,7 @@ export function Bars({ days, className }) {
         {days.map((d, i) => (
           <li key={d.key} title={`${short(d.key)}: ${tok(d.tokens)} token`} className="group flex h-full min-w-0 flex-1 flex-col justify-end">
             <span className="sr-only">{short(d.key)}: {tok(d.tokens)} token</span>
-            <span aria-hidden="true" className={cn("mx-auto w-full max-w-14 rounded-t-sm", d.tokens ? "bg-[var(--meter)] group-hover:opacity-80" : "bg-border")} style={{ height: d.tokens ? `${Math.max(2, (d.tokens / max) * 100)}%` : "2px" }} />
+            <span aria-hidden="true" className={cn("sprout mx-auto w-full max-w-14 rounded-t-md", d.tokens ? "bg-[var(--meter)] group-hover:opacity-80" : "bg-border")} style={{ animationDelay: `${Math.min(i * 30, 400)}ms`, height: d.tokens ? `${Math.max(2, (d.tokens / max) * 100)}%` : "2px" }} />
             <span aria-hidden="true" className="mt-2 h-4 overflow-visible whitespace-nowrap text-center text-xs tabular-nums text-text-muted">{(days.length - 1 - i) % every === 0 ? short(d.key) : ""}</span>
           </li>
         ))}

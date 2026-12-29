@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
+import { modelName } from "@/lib/store/catalog";
 import Catalog from "../../catalog";
 import { mediaSamples, textSamples } from "../../samples";
-import { api, Copy, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, Segments, useAction, useApi, when } from "../../ui";
+import { api, Copy, Count, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, Segments, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
 
 export function Keys({ reloadMe }) {
@@ -126,7 +127,7 @@ export function Studio({ reloadMe }) {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-48 flex-1"><Field label="Model">
-          <select className={field} value={chosen} onChange={(e) => setModel(e.target.value)}>{models.map((m) => <option key={m.model} value={m.model}>{m.label || m.model}</option>)}</select>
+          <select className={field} value={chosen} onChange={(e) => setModel(e.target.value)}>{models.map((m) => <option key={m.model} value={m.model}>{modelName(m)}</option>)}</select>
         </Field></div>
         {log.length > 0 && <Button size="lg" variant="outline" disabled={busy} onClick={() => setLog([])}>Percakapan baru</Button>}
       </div>
@@ -150,6 +151,18 @@ export function Studio({ reloadMe }) {
   );
 }
 
+const whole = (n) => n.toLocaleString("id-ID");
+/** The chosen period added up. */
+function Totals({ models }) {
+  const sum = (key) => models.reduce((n, m) => n + (m[key] || 0), 0);
+  const rows = [["Permintaan", sum("requests"), whole], ["Token terpakai", sum("tokens"), tok], ["Token paket terpotong", sum("packageTokens"), tok], ["Saldo terpotong", sum("costMicro"), rpMicro]];
+  return (
+    <dl className="ink grid grid-cols-2 gap-x-6 gap-y-6 rounded-2xl p-6 sm:p-8 xl:grid-cols-4">
+      {rows.map(([label, value, format]) => <div key={label}><dt className="text-sm text-text-muted">{label}</dt><dd className="readout mt-1 text-2xl text-primary sm:text-3xl"><Count value={value} format={format} from={0} /></dd></div>)}
+    </dl>
+  );
+}
+
 export function Usage() {
   const [days, setDays] = useState(7);
   const { data, error, reload } = useApi(`store/usage?days=${days}`);
@@ -159,6 +172,7 @@ export function Usage() {
       {!data ? (error ? <LoadError error={error} reload={reload} /> : <Loading what="pemakaian" />)
         : !data.recent.length ? <p className="text-text-muted">Belum ada pemakaian di rentang ini.</p> : (
           <>
+            <Totals models={data.models} />
             <section>
               <h2 className="text-xl">Token per hari</h2>
               <Bars days={lastDays(data.days, days)} className="mt-4" />

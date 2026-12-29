@@ -2,118 +2,187 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usableModels } from "@/lib/store/catalog";
-import Catalog, { brands, kindsOf, packageTerms, tokenRange } from "./catalog";
+import { modelName, modelTokens, packRates, usableModels } from "@/lib/store/catalog";
+import Catalog, { brands, flagships, kindsOf, packable, packageTerms, times } from "./catalog";
 import { textSamples } from "./samples";
-import { amount, Art, Copy, Icon, Meter, Notice, panel, rp, StoreFooter, StoreHeader, KIND, tok, unitPrice } from "./ui";
+import { Art, Copy, Count, field, Icon, Meter, Notice, noun, panel, rp, StoreFooter, StoreHeader, KIND, tok, unitPrice } from "./ui";
 
-const LINKS = [["#harga", "Cara bayar"], ["#model", "Model"], ["#pakai", "Cara pakai"], ["#tanya", "Tanya jawab"]];
+const LINKS = [["#hitung", "Hitung token"], ["#harga", "Harga"], ["#model", "Model"], ["#pakai", "Cara pakai"], ["#tanya", "Tanya jawab"]];
 const wrap = "mx-auto max-w-7xl px-4 sm:px-6";
 const pick = "inline-flex h-11 items-center justify-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2";
+const title = "text-4xl leading-[1.02] sm:text-5xl lg:text-6xl";
 /** Two significant digits: the figure is an estimate and should read like one. */
 const rough = (n) => { const step = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.floor(n / step) * step; };
+/** The hero picture leans towards the pointer: -1 to 1 from its middle. */
+const lean = (e) => {
+  if (e.pointerType !== "mouse") return;
+  const box = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty("--x", ((e.clientX - box.left) / box.width) * 2 - 1);
+  e.currentTarget.style.setProperty("--y", ((e.clientY - box.top) / box.height) * 2 - 1);
+};
 
 export default function Landing({ packages, prices, topupOpen, user, config, origin, stock }) {
-  const canBuy = config.open && config.canPay && (topupOpen || packages.some((p) => p.usable && p.maxQty > 0));
+  const [brand, setBrand] = useState("");
+  const onSale = packages.filter((p) => p.usable && p.maxQty > 0);
+  const canBuy = config.open && config.canPay && (topupOpen || onSale.length > 0);
   const sold = kindsOf(prices).map((k) => KIND[k].toLowerCase());
+  const textPackages = onSale.filter((p) => p.kind === "text");
   return (
-    <>
-      <StoreHeader name={config.storeName} user={user} links={LINKS} />
+    <div className="landing">
+      <StoreHeader name={config.storeName} user={user} links={LINKS.filter(([id]) => (id !== "#hitung" || textPackages.length) && (id !== "#harga" || canBuy))} onYellow />
       <main id="isi">
-        <section className="overflow-hidden bg-primary pb-28 text-on-primary sm:pb-36">
-          <div className={`${wrap} grid lg:grid-cols-[1.1fr_1fr] lg:items-center`}>
-            <div className="rise pt-12 lg:py-20">
-              <h1 className="text-[clamp(3rem,8.4vw,6.25rem)] leading-[.92]">Token AI, prabayar.</h1>
-              <p className="mt-6 max-w-xl text-lg leading-relaxed sm:text-xl">
+        <section onPointerMove={lean} className="overflow-hidden bg-primary pb-32 text-on-primary sm:pb-44">
+          <div className={`${wrap} grid lg:grid-cols-[1.25fr_1fr] lg:items-center`}>
+            <div className="relative z-10 pt-10 lg:py-12">
+              <h1 className="rise text-[clamp(3.5rem,11.5vw,9rem)] leading-[.86]">Token AI, prabayar.</h1>
+              <p className="rise mt-7 max-w-xl text-lg leading-relaxed [animation-delay:.08s] sm:text-xl">
                 Seperti token listrik: isi dulu, pakai lewat satu kunci API, berhenti saat habis. Tidak ada tagihan di akhir bulan.
                 {sold.length > 1 && ` Yang tersedia: model ${new Intl.ListFormat("id-ID").format(sold)}.`}
               </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Link href={canBuy ? "/beli" : user ? "/akun" : "/daftar"} className="flex h-12 items-center rounded-lg bg-on-primary px-6 font-semibold text-primary hover:opacity-90">{canBuy ? "Beli token" : user ? "Buka akun" : "Buat akun"}</Link>
-                <a href="#model" className="flex h-12 items-center rounded-lg px-4 font-semibold underline underline-offset-4">Lihat model dan harga</a>
+              <div className="rise mt-8 flex flex-wrap items-center gap-3 [animation-delay:.16s]">
+                <Link href={canBuy ? "/beli" : user ? "/akun" : "/daftar"} className="flex h-14 items-center rounded-xl bg-on-primary px-8 text-lg font-semibold text-primary hover:opacity-90">{canBuy ? "Beli token" : user ? "Buka akun" : "Buat akun"}</Link>
+                <a href="#model" className="flex h-14 items-center rounded-xl px-4 font-semibold underline decoration-2 underline-offset-4 hover:decoration-4">Lihat model dan harga</a>
               </div>
             </div>
-            <Art name="hero" size={640} eager className="plug-in mx-auto w-[min(88%,26rem)] lg:w-full" />
+            <div className="tilt"><Art name="hero" size={640} eager className="plug-in mx-auto w-[min(80%,24rem)] lg:w-full lg:scale-110" /></div>
           </div>
         </section>
-        <div className={`${wrap} relative -mt-20 sm:-mt-28`}><Stock stock={stock} prices={prices} /></div>
+        <div className={`${wrap} relative z-10 -mt-24 sm:-mt-32`}><Estimate packages={textPackages} prices={prices} stock={stock} /></div>
 
         <div className={`${wrap} flex flex-col gap-3 empty:hidden [&>*]:mt-6`}>
           {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
           {!canBuy && <Notice tone="info">{config.open ? "Pembelian belum dibuka. Kamu sudah bisa membuat akun." : "Pembelian sedang ditutup."}</Notice>}
         </div>
 
-        <Ways prices={prices} packages={packages.filter((p) => p.usable && p.maxQty > 0)} topupOpen={topupOpen} min={config.minTopupIdr} canBuy={canBuy} />
-        <Catalog prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} pt-20`} />
-        <Start origin={origin} model={prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} autoPay={config.autoPay} href={canBuy && user ? "/beli" : user ? "/akun" : "/daftar"} user={user} />
+        {canBuy && <Pricing packages={onSale} topupOpen={topupOpen} min={config.minTopupIdr} />}
+        <Brands prices={prices} stock={stock} onPick={setBrand} />
+        <Catalog key={brand} startBrand={brand} prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} pt-20`} />
+        <Start origin={origin} model={example(prices.filter((p) => p.kind === "text" && packable(p)))?.model || prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} autoPay={config.autoPay} href={canBuy && user ? "/beli" : user ? "/akun" : "/daftar"} user={user} />
         <Questions autoPay={config.autoPay} />
       </main>
       <StoreFooter name={config.storeName} contact={config.contact} />
-    </>
+    </div>
   );
 }
 
-/** What is on the shelf right now, and which models it is. */
-function Stock({ stock, prices }) {
-  const list = brands(prices);
+const chip = "h-11 rounded-lg px-3 sm:px-4 text-sm font-semibold text-text-muted tabular-nums hover:text-text-main";
+const gold = { "--seg": "var(--color-primary)", "--seg-text": "var(--color-on-primary)" };
+const SHORT_LIST = 6;
+/** The model the page opens with. */
+const example = (models) => { const known = flagships(models); return known[1] || known[0] || models[0]; };
+
+/** Try it: how many tokens of which model a package comes to. */
+function Estimate({ packages, prices, stock }) {
+  const [pkgId, setPkg] = useState(packages[0]?.id);
+  const pkg = packages.find((p) => p.id === pkgId) || packages[0];
+  const models = pkg ? usableModels(prices, pkg).filter((m) => !m.isFree) : [];
+  const known = flagships(models).slice(0, SHORT_LIST);
+  const [wanted, setModel] = useState("");
+  const model = models.find((m) => m.model === wanted) || example(models);
+  if (!model) {
+    return (
+      <section className="ink rounded-3xl p-6 sm:p-10">
+        <h2 className="text-3xl leading-none sm:text-5xl">{prices.length ? `${prices.length} model, satu kunci API.` : "Satu kunci API untuk banyak model."}</h2>
+        <p className="mt-4 max-w-md text-text-muted">Ganti model cukup dengan mengganti namanya. Alamat dan kuncinya tetap.</p>
+      </section>
+    );
+  }
+  const [input, output] = packRates(model).map(times);
+  const listed = known.some((m) => m.model === model.model);
   return (
-    <section className="ink grid gap-x-12 gap-y-8 rounded-3xl p-6 sm:p-9 lg:grid-cols-[1.1fr_1fr]">
-      {stock ? (
-        <div>
-          <h2 className="label text-base text-text-muted">Token paket yang tersedia</h2>
-          <p className="readout mt-2 text-[clamp(2.75rem,8vw,5rem)] leading-none text-primary">±{tok(rough(stock.tokens))}</p>
-          {stock.share !== null && <Meter left={stock.share} total={1} label="Sisa persediaan bulan ini" className="mt-6" />}
-          <p className="mt-4 max-w-md text-sm text-text-muted">Dari sisa persediaan bulan ini, untuk {stock.models.length} model bertanda Paket. Tiap model memotong token paket dengan jumlah berbeda.</p>
+    <section id="hitung" aria-label="Hitung token" className="ink rise overflow-hidden rounded-3xl [animation-delay:.2s]">
+      <div className="grid gap-x-14 gap-y-8 p-6 sm:p-10 lg:grid-cols-[1.15fr_1fr]">
+        <div className="flex min-w-0 flex-col">
+          <h2 className="label text-base text-text-muted">{rp(pkg.priceIdr)} dapat kira-kira</h2>
+          <p aria-live="polite" className="mt-2"><span className="readout block whitespace-nowrap text-[clamp(3.25rem,9.5vw,7rem)] leading-none text-primary"><Count value={modelTokens(model, pkg.tokenQuota)} /></span><span className="wide mt-2 block text-2xl sm:text-3xl">token {modelName(model)}</span></p>
+          <p className="mt-4 max-w-md text-sm leading-relaxed text-text-muted">Memotong {input} token paket per token input dan {output} per token output. Perkiraan dengan 3 token input per 1 token output.</p>
+          <div className="mt-auto pt-8"><Link href={`/beli?paket=${pkg.id}`} className="inline-flex h-12 items-center rounded-xl bg-primary px-7 font-semibold text-on-primary hover:bg-primary-hover">Beli paket {pkg.name}</Link></div>
         </div>
-      ) : (
-        <div>
-          <h2 className="text-3xl leading-none sm:text-5xl">{prices.length ? `${prices.length} model, satu kunci API.` : "Satu kunci API untuk banyak model."}</h2>
-          <p className="mt-4 max-w-md text-text-muted">Ganti model cukup dengan mengganti namanya. Alamat dan kuncinya tetap.</p>
+        <div className="flex min-w-0 flex-col gap-7" style={gold}>
+          <div>
+            <p id="h-paket" className="font-semibold">Ukuran paket</p>
+            <div role="group" aria-labelledby="h-paket" className="seg mt-3 flex flex-wrap gap-1 rounded-xl bg-surface p-1">
+              {packages.map((p) => <button key={p.id} type="button" aria-pressed={p.id === pkg.id} onClick={() => setPkg(p.id)} className={`${chip} flex-1 basis-[30%]`}>{tok(p.tokenQuota)}</button>)}
+            </div>
+          </div>
+          <div>
+            <p id="h-model" className="font-semibold">Model</p>
+            <div role="group" aria-labelledby="h-model" className="seg mt-3 grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+              {known.map((m) => <button key={m.model} type="button" aria-pressed={m.model === model.model} onClick={() => setModel(m.model)} className={`${chip} h-auto min-h-11 py-2 text-left leading-tight`}>{modelName(m)}</button>)}
+            </div>
+            {models.length > known.length && (
+              <select aria-label="Model lain" className={`${field} mt-2`} value={listed ? "" : model.model} onChange={(e) => e.target.value && setModel(e.target.value)}>
+                <option value="">Model lain ({models.length - known.length})</option>
+                {models.filter((m) => !known.includes(m)).map((m) => <option key={m.model} value={m.model}>{modelName(m)}</option>)}
+              </select>
+            )}
+          </div>
+        </div>
+      </div>
+      {stock && (
+        <div className="grid items-center gap-x-8 gap-y-3 border-t border-border-subtle bg-surface px-6 py-5 text-sm sm:px-10 md:grid-cols-[auto_1fr]">
+          <p><span className="text-text-muted">Persediaan bulan ini</span> <b className="tabular-nums">±{tok(rough(stock.tokens))} token paket</b></p>
+          {stock.share !== null && <Meter left={stock.share} total={1} label="Sisa persediaan bulan ini" />}
         </div>
       )}
-      <div className="lg:border-l lg:border-border lg:pl-12">
-        {list.length ? (
-          <>
-            <h2 className="label text-base text-text-muted">{prices.length} model yang bisa dipakai</h2>
-            <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-lg font-semibold">{list.map(([name, n]) => <li key={name}>{name} <span className="font-normal tabular-nums text-text-muted">{n}</span></li>)}</ul>
-            {stock && <details className="group mt-4 text-sm"><summary className="flex h-11 items-center gap-1 font-semibold"><Icon name="expand_more" className="group-open:rotate-180" />Model bertanda Paket</summary><p className="leading-relaxed text-text-muted">{stock.models.join(", ")}</p></details>}
-          </>
-        ) : <p className="text-text-muted">Daftar model sedang disiapkan.</p>}
-      </div>
     </section>
   );
 }
 
-function Ways({ packages, prices, topupOpen, min, canBuy }) {
-  if (!canBuy) return null;
+function Pricing({ packages, topupOpen, min }) {
+  const terms = new Set(packages.map((p) => packageTerms(p))); // said once when it is the same for all
+  const biggest = Math.max(...packages.filter((p) => p.kind === "text").map((p) => p.tokenQuota));
   return (
-    <section id="harga" className={`${wrap} pt-20`}>
-      <h2 className="text-3xl sm:text-4xl">{packages.length && topupOpen ? "Dua cara bayar" : "Cara bayar"}</h2>
-      <div className={`mt-8 grid gap-4 ${packages.length && topupOpen ? "lg:grid-cols-[1.4fr_1fr]" : ""}`}>
-        {packages.length > 0 && (
-          <div className={`${panel} rounded-3xl p-6 sm:p-8`}>
-            <h3 className="text-xl">Paket</h3>
-            <p className="mt-1 text-text-muted">Token paket dengan masa aktif, untuk model bertanda Paket. Model yang lebih mahal memotong lebih banyak.</p>
-            <ul className="mt-5 divide-y divide-border-subtle border-t border-border-subtle">
-              {packages.map((p) => (
-                <li key={p.id} className="flex flex-col gap-x-6 gap-y-3 py-5 sm:flex-row sm:items-center">
-                  <div className="min-w-0 flex-1"><p className="readout text-2xl sm:text-3xl">{amount(p.kind, p.tokenQuota)}{p.kind === "text" && " paket"}</p>{p.kind === "text" && <p className="mt-1 text-sm">{tokenRange(usableModels(prices, p).filter((m) => !m.isFree), p.tokenQuota)}</p>}<p className="mt-1 text-sm text-text-muted">{p.name}, {packageTerms(p).toLowerCase()}</p></div>
-                  <div className="flex shrink-0 items-center justify-between gap-4"><p className="sm:text-right"><b className="tabular-nums">{rp(p.priceIdr)}</b><span className="block text-xs text-text-muted">{unitPrice(p)}</span></p><Link href={`/beli?paket=${p.id}`} className={pick}>Pilih<span className="sr-only"> paket {p.name}</span></Link></div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {topupOpen && (
-          <div className={`${panel} flex flex-col rounded-3xl p-6 sm:p-8`}>
-            <h3 className="text-xl">Saldo</h3>
-            <p className="mt-1 text-text-muted">Bayar sesuai pemakaian, untuk semua model. Tidak kedaluwarsa.</p>
-            <p className="readout mt-8 text-4xl">Mulai {rp(min)}</p>
-            <p className="mt-2 text-sm text-text-muted">Dipotong setelah setiap permintaan, sesuai harga model yang kamu pilih.</p>
-            <div className="mt-auto pt-8"><Link href={`/beli?saldo=${min}`} className={pick}>Isi saldo</Link></div>
-          </div>
-        )}
+    <section id="harga" className={`${wrap} pt-24 lg:pt-32`}>
+      <div className="reveal flex flex-wrap items-end justify-between gap-x-12 gap-y-4">
+        <h2 className={title}>{packages.length ? "Pilih ukurannya" : "Bayar dari saldo"}</h2>
+        {packages.length > 0 && <p className="max-w-md text-text-muted">Token paket berlaku untuk model bertanda Paket. Model yang lebih mahal memotong lebih banyak.{terms.size === 1 && ` ${[...terms][0]}.`}</p>}
       </div>
+      {packages.length > 0 && (
+        <ul className="mt-10 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-[repeat(auto-fit,minmax(13.5rem,1fr))]">
+          {packages.map((p) => {
+            const [amount, ...unit] = tok(p.tokenQuota).split(" ");
+            return (
+              <li key={p.id} className={`${panel} reveal rounded-3xl max-lg:last:odd:col-span-2`}>
+                <Link href={`/beli?paket=${p.id}`} className="lift group flex h-full flex-col rounded-3xl border border-transparent bg-surface p-4 sm:p-6">
+                  <span className="text-sm font-semibold text-text-muted">{p.name}</span>
+                  <span className="readout mt-4 text-5xl leading-none sm:text-6xl">{amount}</span><span className="mt-1 text-sm font-semibold sm:text-base">{unit.join(" ")} {p.kind === "text" ? "token paket" : noun(p.kind)}</span>
+                  {p.kind === "text" && <Meter left={p.tokenQuota} total={biggest} label={`Ukuran dibanding paket terbesar, ${p.name}`} className="mt-5" thin />}
+                  <span className="mt-6 text-xl font-bold tabular-nums sm:text-2xl">{rp(p.priceIdr)}</span>
+                  <span className="text-sm text-text-muted">{unitPrice(p)}</span>
+                  {terms.size > 1 && <span className="mt-1 text-sm text-text-muted">{packageTerms(p)}</span>}
+                  <span className="mt-auto pt-6"><span className="flex h-11 items-center justify-center rounded-lg bg-surface-2 text-sm font-semibold transition-colors group-hover:bg-primary group-hover:text-on-primary">Pilih<span className="sr-only"> paket {p.name}</span></span></span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {topupOpen && (
+        <div className={`${panel} reveal mt-3 flex flex-wrap items-center gap-x-10 gap-y-5 rounded-3xl p-6 sm:p-8`}>
+          <div className="min-w-0 flex-1 basis-72"><h3 className="text-2xl">{packages.length ? "Atau isi saldo" : "Isi saldo"}, mulai {rp(min)}</h3><p className="mt-1 max-w-xl text-text-muted">Berlaku untuk semua model dan tidak kedaluwarsa. Dipotong setelah setiap permintaan, sesuai harga model.</p></div>
+          <Link href={`/beli?saldo=${min}`} className={pick}>Isi saldo</Link>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Who made the models; a name opens that maker's prices below. */
+function Brands({ prices, stock, onPick }) {
+  const list = brands(prices);
+  if (!list.length) return null;
+  return (
+    <section className={`${wrap} pt-24 lg:pt-32`}>
+      <h2 className={`${title} reveal max-w-4xl`}>{prices.length} model lewat satu kunci API</h2>
+      <ul className="reveal mt-8 flex flex-wrap gap-x-7 gap-y-1 sm:gap-x-9">
+        {list.map(([name, n]) => (
+          <li key={name}><a href="#model" onClick={() => onPick(name)} className="group wide inline-flex min-h-11 items-center gap-1.5 text-2xl text-text-muted hover:text-text-main sm:text-4xl">
+            <span className="bg-[linear-gradient(var(--color-primary),var(--color-primary))] bg-[length:0%_35%] bg-[position:0_85%] bg-no-repeat transition-[background-size] duration-300 group-hover:bg-[length:100%_35%]">{name}</span><span className="text-sm font-semibold tabular-nums">{n}<span className="sr-only"> model</span></span>
+          </a></li>
+        ))}
+      </ul>
+      {stock && <details className="mt-6 text-sm"><summary className="inline-flex h-11 items-center gap-1 font-semibold">{stock.models.length} model yang bisa dibayar dengan paket<Icon name="expand_more" /></summary><p className="max-w-4xl pb-2 leading-relaxed text-text-muted">{stock.models.join(", ")}</p></details>}
     </section>
   );
 }
@@ -128,23 +197,25 @@ function Start({ origin, model, autoPay, href, user }) {
     ["Buat kunci API dan pasang", "Ganti alamat, kunci, dan nama model di aplikasimu."],
   ];
   return (
-    <section id="pakai" className="ink mt-20">
-      <div className={`${wrap} grid gap-10 py-16 lg:grid-cols-[1fr_1.3fr] lg:items-center`}>
+    <section id="pakai" className="ink mt-24 lg:mt-32">
+      <div className={`${wrap} grid gap-x-16 gap-y-12 py-20 lg:grid-cols-[1fr_1.2fr] lg:py-28`}>
         <div>
-          <h2 className="text-3xl sm:text-4xl">Dari daftar sampai jalan</h2>
-          <ol className="mt-6 flex list-decimal flex-col gap-4 pl-5 marker:font-bold marker:text-primary">
-            {steps.map(([title, text]) => <li key={title} className="pl-2"><p className="font-semibold">{title}</p><p className="text-text-muted">{text}</p></li>)}
+          <h2 className={`${title} reveal`}>Dari daftar sampai jalan</h2>
+          <ol className="mt-10 flex flex-col gap-9">
+            {steps.map(([name, text], i) => (
+              <li key={name} className="relative flex gap-5">{i < steps.length - 1 && <span aria-hidden="true" className="cable absolute -bottom-9 left-[1.1875rem] top-10 w-0.5 bg-primary" />}<span aria-hidden="true" className="readout grid size-10 shrink-0 place-items-center rounded-full bg-primary text-on-primary">{i + 1}</span><div className="pt-1.5"><p className="text-lg font-semibold">{name}</p><p className="mt-0.5 text-text-muted">{text}</p></div></li>
+            ))}
           </ol>
-          <Link href={href} className="mt-8 inline-flex h-12 items-center rounded-lg bg-primary px-6 font-semibold text-on-primary hover:bg-primary-hover">{user ? "Lanjutkan" : "Buat akun"}</Link>
+          <Link href={href} className="mt-10 inline-flex h-12 items-center rounded-xl bg-primary px-7 font-semibold text-on-primary hover:bg-primary-hover">{user ? "Lanjutkan" : "Buat akun"}</Link>
         </div>
-        <div className="min-w-0 rounded-2xl border border-border bg-surface">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-2">
-            <div role="group" aria-label="Contoh kode" className="flex">{samples.map(([t]) => (
-              <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className="h-10 rounded-lg px-3 text-sm text-text-muted hover:text-text-main aria-pressed:bg-surface-3 aria-pressed:font-semibold aria-pressed:text-text-main">{t}</button>
+        <div className="reveal min-w-0 self-center rounded-3xl border border-border bg-surface" style={{ "--seg": "var(--color-surface-3)", "--seg-text": "var(--color-text-main)" }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3">
+            <div role="group" aria-label="Contoh kode" className="seg flex">{samples.map(([t]) => (
+              <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className="h-10 rounded-lg px-4 text-sm font-medium text-text-muted hover:text-text-main">{t}</button>
             ))}</div>
             <Copy text={code} />
           </div>
-          <pre tabIndex={0} aria-label={`Contoh ${tab}`} className="min-h-64 overflow-x-auto p-5 font-mono text-[13px] leading-relaxed"><code>{code}</code></pre>
+          <pre key={tab} tabIndex={0} aria-label={`Contoh ${tab}`} className="rise min-h-60 overflow-x-auto p-6 font-mono text-[13px] leading-relaxed"><code>{code}</code></pre>
         </div>
       </div>
     </section>
@@ -161,12 +232,12 @@ function Questions({ autoPay }) {
     ["Apakah harga model bisa berubah?", "Bisa, karena mengikuti penyedia model. Yang berlaku adalah harga di daftar model saat permintaan dikirim. Kalau harga penyedia berubah, jumlah token paket yang dipotong model itu ikut berubah; sisa paketmu tetap."],
   ];
   return (
-    <section id="tanya" className={`${wrap} grid gap-12 py-20 lg:grid-cols-[1fr_1.5fr]`}>
-      <div><h2 className="text-3xl sm:text-4xl">Tanya jawab</h2><Art name="colok" size={420} className="mt-8 hidden max-w-xs lg:block" /></div>
+    <section id="tanya" className={`${wrap} grid gap-12 py-24 lg:grid-cols-[1fr_1.5fr] lg:py-32`}>
+      <div><h2 className={`${title} reveal`}>Tanya jawab</h2><Art name="colok" size={420} className="mt-8 hidden max-w-xs lg:block" /></div>
       <div className="divide-y divide-border border-y border-border">
         {items.map(([q, a], i) => (
           <details key={q} className="group" open={i === 0}>
-            <summary className="flex min-h-14 items-center justify-between gap-4 py-3 font-semibold">{q}<Icon name="add" className="group-open:rotate-45" /></summary>
+            <summary className="flex min-h-16 items-center justify-between gap-4 py-4 text-lg font-semibold">{q}<Icon name="add" className="group-open:rotate-45" /></summary>
             <p className="max-w-prose pb-5 leading-relaxed text-text-muted">{a}</p>
           </details>
         ))}
