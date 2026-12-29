@@ -23,8 +23,8 @@ const routes = {
     const [packages, prices, combos, stock, reseller, config] = await Promise.all([orders.listPackages({ all: true }), reports.listPrices({ all: true }), getCombos(), getStock(), resellerState(), getStoreConfig()]);
     return { packages, prices, combos: combos.map((c) => c.name), stock, reseller, config };
   },
-  "POST resell": async ({ body: { sellOwn, sellMoyra, sellKenari, markupPct } }) => {
-    await setStoreConfig({ sellOwn, sellMoyra, sellKenari, markupPct });
+  "POST resell": async ({ body: { sellOwn, sellMoyra, sellKenari, sellKie, markupPct } }) => {
+    await setStoreConfig({ sellOwn, sellMoyra, sellKenari, sellKie, markupPct });
     await syncPrices(); // one already running may have read the old settings
     await syncPrices();
   },

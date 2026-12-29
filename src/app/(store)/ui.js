@@ -60,9 +60,13 @@ export const tok = (n) => {
   }
   return v.toLocaleString("id-ID");
 };
-export const KIND = { text: "Teks", image: "Gambar", video: "Video" };
-/** An amount of what a package counts: tokens, images or videos. */
-export const amount = (kind, n) => kind === "image" ? `${tok(n)} gambar` : kind === "video" ? `${tok(n)} video` : `${tok(n)} token`;
+export const KIND = { text: "Teks", image: "Gambar", video: "Video", audio: "Suara", music: "Musik" };
+const NOUN = { image: "gambar", video: "video", audio: "audio", music: "lagu" };
+export const noun = (kind) => NOUN[kind] || "token";
+/** What a media price is charged per; `unitPer` is "" (per result), "second" or "1k" (characters). */
+export const unitName = (kind, unitPer) => unitPer === "second" ? "detik" : unitPer === "1k" ? "1.000 karakter" : noun(kind);
+/** An amount of what a package counts: tokens or results. */
+export const amount = (kind, n) => `${tok(n)} ${noun(kind)}`;
 export const when = (iso) => iso ? new Date(iso).toLocaleString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
 
 export const field = "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-text-main placeholder:text-text-subtle focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-text-main sm:text-sm";
@@ -225,4 +229,4 @@ export function Segments({ label, options, value, onChange }) {
 }
 
 /** What one unit costs inside a package, so sizes can be compared. */
-export const unitPrice = (p) => p.kind === "text" ? `${rp((p.priceIdr / p.tokenQuota) * 1e6)} per juta token` : `${rp(p.priceIdr / p.tokenQuota)} per ${p.kind === "image" ? "gambar" : "video"}`;
+export const unitPrice = (p) => p.kind === "text" ? `${rp((p.priceIdr / p.tokenQuota) * 1e6)} per juta token` : `${rp(p.priceIdr / p.tokenQuota)} per ${noun(p.kind)}`;

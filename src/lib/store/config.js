@@ -19,6 +19,7 @@ export const DEFAULTS = {
   sellOwn: false,         // sell the ollama_cloud models
   sellMoyra: false,       // resell, at cost plus markupPct
   sellKenari: false,
+  sellKie: false,
   markupPct: 25,
 };
 
@@ -35,7 +36,7 @@ export const publicUrl = () => (process.env.BASE_URL || "").replace(/\/$/, "");
 // Checked here and in the shop, so an order is never created without a way to pay it.
 export const manualPay = (cfg) => !!(cfg.qrisImage || cfg.payInstructions);
 
-export const KINDS = ["text", "image", "video"];
+export const KINDS = ["text", "image", "video", "audio", "music"];
 
 export class StoreError extends Error {
   constructor(message, status = 400) {
@@ -61,7 +62,7 @@ export async function setStoreConfig(input) {
     if (!Number.isInteger(n) || n < min || n > max) throw new StoreError(`${k} harus bilangan bulat ${min}–${max}`);
     next[k] = n;
   }
-  for (const k of ["open", "sellOwn", "sellMoyra", "sellKenari"]) if (input[k] !== undefined) next[k] = input[k] === true;
+  for (const k of ["open", "sellOwn", "sellMoyra", "sellKenari", "sellKie"]) if (input[k] !== undefined) next[k] = input[k] === true;
   if (input.qrisImage !== undefined) {
     const img = String(input.qrisImage);
     if (img && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) throw new StoreError("Gambar QRIS harus PNG, JPG, atau WebP");

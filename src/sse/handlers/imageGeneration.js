@@ -10,7 +10,7 @@ import { providerNotWorkerSafeResponse } from "@/lib/db/providerEligibility.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
-import { isCustomerMistake, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
+import { keepsAccount, startedAnyway, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { handleImageGenerationCore } from "open-sse/handlers/imageGenerationCore.js";
 import { getImageAdapter } from "open-sse/handlers/imageProviders/index.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -87,8 +87,10 @@ async function doHandleImageGeneration(request, body, apiKey, modelStr, settings
   if (access?.store) {
     const clean = storeMediaBody(access, "image", body);
     if (clean.error) return clean.error;
+    // The price row, not the name the customer used, says what draws it.
     return withReservedUnit(access, "image", modelStr, () =>
-      routeImage(clean.body, modelStr, settings, { wantsStream: false, binaryOutput, preferredConnectionId: null, apiKey, endpoint: url.pathname, prepaid: true }));
+      routeImage({ ...clean.body, model: access.upstream }, access.upstream, settings, { wantsStream: false, binaryOutput, preferredConnectionId: null, apiKey, endpoint: url.pathname, prepaid: true }),
+    clean.quantity);
   }
   return routeImage(body, modelStr, settings, { wantsStream, binaryOutput, preferredConnectionId, apiKey, endpoint: url.pathname });
 }
@@ -201,7 +203,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
 
     if (result.success) return result.response;
 
-    if (prepaid && isCustomerMistake(result.status)) return result.response;
+    if ((prepaid && keepsAccount(provider, result.status)) || startedAnyway(provider, result.status)) return result.response;
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 

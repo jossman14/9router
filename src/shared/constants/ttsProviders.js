@@ -3,6 +3,13 @@
  * Centralized config for TTS provider UI behavior
  */
 export const TTS_PROVIDER_CONFIG = {
+  "kie": {
+    hasLanguageDropdown: false,
+    hasModelSelector: true,
+    hasBrowseButton: false,
+    hasVoiceIdInput: true, // a voice name such as "sarah"; empty = the model's default
+    voiceSource: "manual",
+  },
   "google-tts": {
     hasLanguageDropdown: false,
     hasModelSelector: false,

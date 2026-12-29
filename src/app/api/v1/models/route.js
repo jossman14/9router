@@ -283,6 +283,7 @@ const MODEL_TYPE_TO_KIND = {
   stt: "stt",
   imageToText: "imageToText",
   video: "video",
+  music: "music",
   // Decision models (e.g. oc/jev-1.13-free) only speak /v1/systemone. Listing
   // them as LLMs makes clients pick them for chat, where the upstream rejects
   // the protocol with 400 ModelProtocolUnsupported.

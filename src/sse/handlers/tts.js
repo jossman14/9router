@@ -6,6 +6,7 @@ import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLim
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
+import { keepsAccount, startedAnyway, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { handleTtsCore } from "open-sse/handlers/ttsCore.js";
 import { providerNotWorkerSafeResponse } from "@/lib/db/providerEligibility.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -75,8 +76,19 @@ async function doHandleTts(request, apiKey, settings, modelStr, body, responseFo
   if (!body.input) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: input");
 
   // Per-key access control: requested target, before combo expansion.
-  const keyAccessDenied = await enforceKeyAccess(await getKeyAccessContext(request), modelStr);
+  const access = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccess(access, modelStr);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // A customer: paid up front, routed by the price row, never through a combo. The upstream
+  // call does not follow the client's connection, so hanging up neither cancels nor refunds it.
+  if (access?.store) {
+    const clean = storeMediaBody(access, "audio", { ...body, response_format: responseFormat });
+    if (clean.error) return clean.error;
+    return withReservedUnit(access, "audio", modelStr, () =>
+      handleSingleModelTts({ ...clean.body, model: access.upstream }, access.upstream, clean.body.response_format, "", "", true),
+    clean.quantity);
+  }
 
   // Combo expansion: model may be a combo name → run fallback/round-robin across models
   const comboModels = await getComboModels(modelStr);
@@ -99,7 +111,7 @@ async function doHandleTts(request, apiKey, settings, modelStr, body, responseFo
   return handleSingleModelTts(body, modelStr, responseFormat, language, style);
 }
 
-async function handleSingleModelTts(body, modelStr, responseFormat, language, style) {
+async function handleSingleModelTts(body, modelStr, responseFormat, language, style, prepaid = false) {
   const modelInfo = await getModelInfo(modelStr);
   if (!modelInfo.provider) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
 
@@ -148,6 +160,8 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
       await clearAccountError(credentials.connectionId, credentials, model);
       return result.response;
     }
+
+    if ((prepaid && keepsAccount(provider, result.status)) || startedAnyway(provider, result.status)) return result.response || errorResponse(result.status, result.error);
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
     if (shouldFallback) {

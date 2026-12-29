@@ -10,6 +10,7 @@ import gemini, { fetchGeminiVoices } from "./gemini.js";
 import xiaomiMimo from "./xiaomi-mimo.js";
 import selfhostedTts from "./selfhostedTts.js";
 import ollamaLocal from "./ollamaLocal.js";
+import kie from "./kie.js";
 import { FORMAT_HANDLERS } from "./genericFormats.js";
 import { parseModelVoice } from "./_base.js";
 
@@ -26,6 +27,7 @@ const SPECIAL_ADAPTERS = {
   "xiaomi-mimo": xiaomiMimo,
   "selfhosted-tts": selfhostedTts,
   "ollama-local": ollamaLocal,
+  kie,
 };
 
 export function getTtsAdapter(provider) {

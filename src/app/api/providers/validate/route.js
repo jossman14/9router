@@ -9,6 +9,7 @@ import { buildCommandCodeHeaders } from "open-sse/shared/commandCodeHeaders.js";
 import { resolveQoderCredentials, resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
+import { checkKieKey } from "open-sse/providers/kie/client.js";
 import {
   createNousApiKeyProbe,
   getNousApiKeyValidationError,
@@ -456,6 +457,10 @@ export async function POST(request) {
           }
           break;
         }
+
+        case "kie":
+          isValid = (await checkKieKey(apiKey)).valid;
+          break;
 
         case "opencode-go": {
           // ponytail: session id derived from key hash so validate looks like a normal session; upgrade path = per-request session from executor

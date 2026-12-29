@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import Catalog, { brands, packageTerms } from "./catalog";
+import Catalog, { brands, kindsOf, packageTerms } from "./catalog";
 import { textSamples } from "./samples";
-import { amount, Art, Copy, Icon, Meter, Notice, panel, rp, StoreFooter, StoreHeader, tok, unitPrice } from "./ui";
+import { amount, Art, Copy, Icon, Meter, Notice, panel, rp, StoreFooter, StoreHeader, KIND, tok, unitPrice } from "./ui";
 
 const LINKS = [["#harga", "Cara bayar"], ["#model", "Model"], ["#pakai", "Cara pakai"], ["#tanya", "Tanya jawab"]];
 const wrap = "mx-auto max-w-7xl px-4 sm:px-6";
@@ -14,6 +14,7 @@ const rough = (n) => { const step = 10 ** Math.max(0, Math.floor(Math.log10(n)) 
 
 export default function Landing({ packages, prices, topupOpen, user, config, origin, stock }) {
   const canBuy = config.open && config.canPay && (topupOpen || packages.some((p) => p.usable));
+  const sold = kindsOf(prices).map((k) => KIND[k].toLowerCase());
   return (
     <>
       <StoreHeader name={config.storeName} user={user} links={LINKS} />
@@ -24,6 +25,7 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
               <h1 className="text-[clamp(3rem,8.4vw,6.25rem)] leading-[.92]">Token AI, prabayar.</h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed sm:text-xl">
                 Seperti token listrik: isi dulu, pakai lewat satu kunci API, berhenti saat habis. Tidak ada tagihan di akhir bulan.
+                {sold.length > 1 && ` Yang tersedia: model ${new Intl.ListFormat("id-ID").format(sold)}.`}
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link href={canBuy ? "/beli" : user ? "/akun" : "/daftar"} className="flex h-12 items-center rounded-lg bg-on-primary px-6 font-semibold text-primary hover:opacity-90">{canBuy ? "Beli token" : user ? "Buka akun" : "Buat akun"}</Link>

@@ -123,12 +123,14 @@ export async function getKeyAccessContext(request) {
   };
 }
 
-// What a sold key may reach: text endpoints that record tokens, and the two media endpoints
+// What a sold key may reach: text endpoints that record tokens, and the media endpoints
 // that reserve payment first (storeMedia.js). Nothing else is metered, so nothing else is open.
 const STORE_PATHS = {
   text: /\/(chat\/completions|api\/chat|messages|responses|responses\/compact|embeddings|models)\/?$/,
   image: /\/v1\/images\/generations\/?$/,
   video: /\/v1\/videos\/(?!(edits|extensions)\/?$)[^/]+\/?$/, // create, or poll by job id
+  audio: /\/v1\/audio\/speech\/?$/,
+  music: /\/v1\/audio\/music(\/[^/]+)?\/?$/, // create, or poll by job id
 };
 
 /**
@@ -155,7 +157,7 @@ async function storeKeyContext(request, record, denied) {
   syncPricesIfDue().catch(() => {}); // logs its own errors
   const allowance = await getStoreAllowance(record.ownerId);
   const ctx = {
-    keyId: record.id, keyName: record.name || record.id, ownerId: record.ownerId, restricted: true, denied,
+    keyId: record.id, keyName: record.name || record.id, ownerId: record.ownerId, restricted: true, denied, kind,
     allow: allowance.models.map((m) => m.model), store: allowance.models, billedModel: null, upstream: null, _sets: null,
   };
   ctx.storeGate = (requested) => {
@@ -194,6 +196,9 @@ export function limitStoreRequest(body) {
   if (!body.tools || (choice && typeof choice === "object" && !TOOL_CHOICE.test(String(choice.type)))) delete body.tool_choice;
 }
 
+/** Words that show an error is about the seller's side, not the customer's request. */
+export const PRIVATE_ERROR = /provider|credential|account|api.?key|quota|billing|credits?\b|balance|\bkie\b/i;
+
 /** Provider errors name the provider, the account and its limits. A customer gets the reason only when their own request was wrong. */
 export async function hideUpstreamError(ctx, response) {
   if (!ctx?.store || !response || response.ok) return response;
@@ -203,7 +208,7 @@ export async function hideUpstreamError(ctx, response) {
     const messageOf = (json) => { try { return JSON.parse(json)?.error?.message; } catch { return undefined; } };
     const outer = String(messageOf(await response.clone().text()) || "").replace(/^(\s*\[[^\]]*\]:?)+\s*/, "");
     const message = String(messageOf(outer) || outer).slice(0, 500);
-    if (message && !/provider|credential|account|api.?key|quota|billing/i.test(message)) return errorResponse(response.status, message, headers);
+    if (message && !PRIVATE_ERROR.test(message)) return errorResponse(response.status, message, headers);
     return errorResponse(response.status, "Permintaan ditolak penyedia model. Periksa isi dan parameternya.", headers);
   }
   noteRefusal(ctx.upstream, await response.clone().text()).catch((e) => console.error("[store] reseller:", e.message));

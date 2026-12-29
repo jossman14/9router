@@ -276,9 +276,13 @@ export async function handleVideoProxyCore({
   let outType = upstream.headers.get("content-type") || "application/json";
   if (adapter?.transformResponse) {
     try {
-      outBody = JSON.stringify(adapter.transformResponse(JSON.parse(bodyText)));
+      outBody = JSON.stringify(adapter.transformResponse(JSON.parse(bodyText), { requestId }));
       outType = "application/json";
-    } catch {
+    } catch (error) {
+      // Some upstreams report failures with HTTP 200; the adapter puts the real status on the error.
+      if (adapter.strict || error.status) {
+        return createErrorResult(error.status || HTTP_STATUS.BAD_GATEWAY, sanitizeSecrets(`[${provider}] ${error.message}`, credentials));
+      }
       // Non-JSON or unexpected shape — fall back to the raw upstream body.
     }
   }

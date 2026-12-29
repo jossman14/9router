@@ -1,10 +1,13 @@
 // Read models for the customer area plus the admin's own writes (prices, packages, balance).
+import { mediaModel } from "open-sse/providers/kie/index.js";
 import crypto from "node:crypto";
 import { getAdapter } from "../db/driver.js";
 import { activeSubs, jakartaDayStart, MICRO, postLedger } from "./billing.js";
 import { KINDS, StoreError } from "./config.js";
 
 const nowIso = () => new Date().toISOString();
+const UNIT_PER = { video: "second", music: "second", audio: "1k" }; // besides "" (per result)
+const PACKAGE_KINDS = ["text", "image", "video"]; // speech and music are paid from the balance
 
 function int(value, min, max, label) {
   const n = Number(value);
@@ -13,7 +16,7 @@ function int(value, min, max, label) {
 }
 
 function kindOf(value) {
-  if (!KINDS.includes(value)) throw new StoreError("Jenis harus teks, gambar, atau video");
+  if (!KINDS.includes(value)) throw new StoreError("Jenis harus teks, gambar, video, suara, atau musik");
   return value;
 }
 
@@ -24,22 +27,40 @@ export async function listPrices({ all = false } = {}) {
 }
 
 /** The price list as anyone may see it: no cost, no provider. */
-export const publicPrices = async () => (await listPrices()).map(({ model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, maxSeconds, isFree, balanceOnly }) =>
-  ({ model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, maxSeconds, isFree, balanceOnly }));
+/** A ratio and length the model accepts, for the code samples. */
+function example({ kind, maxSeconds, upstream }) {
+  const entry = upstream?.startsWith("kie/") ? mediaModel(upstream.slice(4)) : null;
+  if (!entry) return { exampleSeconds: maxSeconds || null, exampleRatio: kind === "video" ? "16:9" : kind === "image" ? "1:1" : null };
+  const ratios = Object.keys(entry.ratio?.values || {});
+  return { exampleSeconds: entry.seconds?.default ?? null, exampleRatio: ["16:9", "1:1"].find((r) => ratios.includes(r)) || null };
+}
 
-export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0, kind = "text", unitIdr = 0, maxSeconds = 0 }) {
+export const publicPrices = async () => (await listPrices()).map((p) => {
+  const { model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, isFree, balanceOnly } = p;
+  return { model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer: unitPer || "", maxSeconds, isFree, balanceOnly, ...example(p) };
+});
+
+export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0, kind = "text", unitIdr = 0, unitPer, maxSeconds }) {
   const media = kindOf(kind) !== "text";
   const id = String(model || "").trim();
   if (!id || id.length > 120) throw new StoreError("Nama model wajib diisi");
   const db = await getAdapter();
+  const old = db.get(`SELECT kind, unitPer, maxSeconds, upstream FROM storePrices WHERE model = ?`, [id]);
+  const same = old?.kind === kind ? old : null;
+  // A form that leaves these out must not turn a per-second price into a per-video one.
+  const per = media ? String(unitPer ?? same?.unitPer ?? "") : "";
+  if (per && per !== UNIT_PER[kind]) throw new StoreError("Satuan harga tidak cocok dengan jenis model");
+  const kie = (old?.upstream || id).startsWith("kie/"); // some Kie models have no length to choose
+  const seconds = kind === "video" || per === "second"
+    ? int((maxSeconds ?? same?.maxSeconds) || 0, kie && !per ? 0 : 1, kie || kind === "music" ? 600 : 60, "Durasi maksimal") : 0;
   db.run(
-    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt, kind, unitIdr, maxSeconds) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt, kind, unitIdr, unitPer, maxSeconds) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(model) DO UPDATE SET label = excluded.label, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr,
        isFree = excluded.isFree, isActive = excluded.isActive, sortOrder = excluded.sortOrder, updatedAt = excluded.updatedAt,
-       kind = excluded.kind, unitIdr = excluded.unitIdr, maxSeconds = excluded.maxSeconds, auto = 0`, // edited by hand: the price sync leaves it alone
+       kind = excluded.kind, unitIdr = excluded.unitIdr, unitPer = excluded.unitPer, maxSeconds = excluded.maxSeconds, auto = 0`, // edited by hand: the price sync leaves it alone
     [id, String(label || "").trim().slice(0, 80), int((!media && inputIdr) || 0, 0, 10_000_000, "Harga input"), int((!media && outputIdr) || 0, 0, 10_000_000, "Harga output"),
       isFree && !media ? 1 : 0, isActive ? 1 : 0, int(sortOrder || 0, -1000, 1000, "Urutan"), nowIso(),
-      kind, int((media && unitIdr) || 0, 0, 10_000_000, "Harga per hasil"), kind === "video" ? int(maxSeconds, 1, 60, "Durasi maksimal") : 0]);
+      kind, int((media && unitIdr) || 0, 0, 10_000_000, "Harga per satuan"), per, seconds]);
 }
 
 export async function deletePrice(model) {
@@ -52,6 +73,7 @@ export async function savePackage(input) {
   if (!name) throw new StoreError("Nama paket wajib diisi");
   const models = Array.isArray(input.allowedModels) ? [...new Set(input.allowedModels.map((m) => String(m).trim()).filter(Boolean))] : [];
   const kind = kindOf(input.kind || "text");
+  if (!PACKAGE_KINDS.includes(kind)) throw new StoreError("Paket hanya untuk teks, gambar, atau video. Suara dan musik dibayar dari saldo.");
   const quota = int(input.tokenQuota, 1, 1_000_000_000_000, kind === "text" ? "Token" : "Jumlah");
   const values = [name, String(input.description || "").trim().slice(0, 300), int(input.priceIdr, 0, 100_000_000, "Harga"),
     quota, kind, int(input.weeklyQuota || 0, 0, quota, "Kuota mingguan"), JSON.stringify(models), int(input.durationDays, 1, 3650, "Masa aktif"),

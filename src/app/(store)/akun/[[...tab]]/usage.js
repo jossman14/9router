@@ -5,7 +5,7 @@ import Link from "next/link";
 import Button from "@/shared/components/Button";
 import Catalog from "../../catalog";
 import { mediaSamples, textSamples } from "../../samples";
-import { api, Copy, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, useAction, useApi, when } from "../../ui";
+import { api, Copy, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, Segments, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
 
 export function Keys({ reloadMe }) {
@@ -186,21 +186,33 @@ function Table({ title, head, rows }) {
   );
 }
 
+function Sample({ title, note, code }) {
+  return (
+    <section>
+      <div className="flex items-center justify-between gap-3"><h2 className="text-xl">{title}</h2><Copy text={code} /></div>
+      {note && <p className="mt-1 text-sm text-text-muted">{note}</p>}
+      <pre tabIndex={0} aria-label={`Contoh ${title}`} className={`${panel} mt-3 overflow-x-auto p-4 text-sm leading-relaxed`}><code>{code}</code></pre>
+    </section>
+  );
+}
+
 export function Guide() {
   const { data } = useApi("store/info");
   const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const [lang, setLang] = useState("curl");
   const of = (kind) => data?.prices.find((p) => p.kind === kind);
-  const samples = [...textSamples(origin, of("text")?.model || "NAMA_MODEL"), ...mediaSamples(origin, of("image"), of("video"))];
+  const media = mediaSamples(origin, { image: of("image"), video: of("video"), audio: of("audio"), music: of("music") });
   return (
     <div className="flex flex-col gap-8">
       <p className="max-w-prose leading-relaxed text-text-muted">Isi alamat server <code className="text-text-main">{origin}/v1</code> dan kuncimu di aplikasi yang mendukung OpenAI. Ganti KUNCI_API pada contoh dengan <Link className="underline" href="/akun/kunci">kunci milikmu</Link>.</p>
-      {samples.map(([title, code, note]) => (
-        <section key={title}>
-          <div className="flex items-center justify-between gap-3"><h2 className="text-xl">{title}</h2><Copy text={code} /></div>
-          {note && <p className="mt-1 text-sm text-text-muted">{note}</p>}
-          <pre className={`${panel} mt-3 overflow-x-auto p-4 text-sm leading-relaxed`}><code>{code}</code></pre>
-        </section>
-      ))}
+      {textSamples(origin, of("text")?.model || "NAMA_MODEL").map(([title, code]) => <Sample key={title} title={title} code={code} />)}
+      {media.length > 0 && (
+        <div>
+          <h2 className="text-xl">Contoh {new Intl.ListFormat("id-ID").format(media.map((m) => m.title.replace("Buat ", "")))}</h2>
+          <div className="mt-3 flex"><Segments label="Bahasa contoh" options={["curl", "Python", "JavaScript"].map((l) => [l, l])} value={lang} onChange={setLang} /></div>
+        </div>
+      )}
+      {media.map((m) => <Sample key={m.title} title={m.title} note={m.note} code={m.code[lang]} />)}
       <section>
         <h2 className="text-xl">Arti penolakan</h2>
         <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[4rem_1fr]">

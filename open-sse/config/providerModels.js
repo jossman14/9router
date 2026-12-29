@@ -4,6 +4,7 @@ import { PROVIDER_MODELS } from "../providers/index.js";
 import { modelQuotaFamily, modelStrip, modelTargetFormat, modelSupportedFormats, modelParams, normalizeModelId } from "../providers/models/schema.js";
 import { CODEX_REVIEW_SUFFIX, isMuseSparkModel, opencodeFamilyFormats } from "../providers/models/helpers.js";
 import { FORMATS } from "../translator/formats.js";
+import { kieFormat } from "../providers/registry/kie.js";
 export { PROVIDER_MODELS };
 
 // OpenCode providers sharing the endpoint-family fallback for unknown model ids
@@ -64,6 +65,7 @@ export function getModelTargetFormat(aliasOrId, modelId) {
   if (found) return modelTargetFormat(found);
   // Family fallback keeps modelsFetcher/passthrough ids on their endpoint lane
   if (isOpenCodeAlias(aliasOrId)) return opencodeFamilyFormats(modelId)?.targetFormat || null;
+  if (aliasOrId === "kie") return kieFormat(modelId);
   return null;
 }
 
@@ -77,6 +79,7 @@ export function getModelSupportedFormats(aliasOrId, modelId) {
   const found = findModel(models, modelId, aliasOrId);
   if (found) return modelSupportedFormats(found);
   if (isOpenCodeAlias(aliasOrId)) return opencodeFamilyFormats(modelId)?.supportedFormats || [FORMATS.OPENAI];
+  if (aliasOrId === "kie") return [kieFormat(modelId)];
   return null;
 }
 

@@ -1,14 +1,32 @@
 // Fills the price list from the providers this store resells, at cost plus a markup.
 // Runs hourly while the store is in use, because providers change prices without notice.
 // A row the seller has edited (auto = 0) is never touched again.
+import { PROVIDER_MODELS } from "open-sse/providers/index.js";
+import { getTask, parseTask } from "open-sse/providers/kie/client.js";
+import { MEDIA } from "open-sse/providers/kie/index.js";
+import { modelKind } from "open-sse/providers/models/schema.js";
 import { getProviderConnections, getProviderNodes } from "../localDb.js";
 import { getAdapter } from "../db/driver.js";
+import { settleVideoJob } from "./billing.js";
 import { getStoreConfig } from "./config.js";
 import { getStock } from "./stock.js";
 
 const EVERY_MS = 60 * 60_000;
 const RETRY_MS = 5 * 60_000;
 const MAX_IDR = 10_000_000; // per 1M tokens; anything above is a typo upstream
+const MAX_UNIT_IDR = 1_000_000; // per result, second or 1000 characters; same reason
+const KIE = "https://api.kie.ai";
+const USD_PER_CREDIT = 0.005;
+const KIE_MIN_USD = 0.1;
+const KIE_MAX_PAGES = 50;
+const KIE_PARALLEL = 3;
+const KIE_KEEPS_MS = 14 * 24 * EVERY_MS; // results and job states
+// The unit a price row must be quoted in for the way a media model is billed.
+const KIE_UNITS = {
+  second: /^per second$/i,
+  "1k": /^per 1,?000 characters\b/i,
+  result: /^per (image|2 images|video|request|song|generation)$/i,
+};
 // Safety removed, prompts used for training, or no paid service behind it: not for resale by default.
 const SKIP = /abliterat|uncensor|cyber|contributor|free$/i;
 // The request used to compare providers, so a per-request minimum counts.
@@ -35,26 +53,62 @@ const PROVIDERS = {
         { id: m.id, label: m.name, input: worst([m.pricing, m.list_pricing], ["input", "cache_write"]) * rate, output: worst([m.pricing, m.list_pricing], ["output"]) * rate, min: num(json.min_charge_usd) * rate }));
     },
   },
+  kie: { setting: "sellKie" }, // built in, with its own loader below
 };
 
 /** One name per model, however each provider spells it. */
 export const aliasOf = (id) => id.toLowerCase().replace(/[.:]/g, "-");
 const typicalCost = (m) => Math.max(m.min, (m.input * TYPICAL.input + m.output * TYPICAL.output) / 1e6);
 const priced = (idr, markup) => Math.ceil(idr * (1 + markup / 100));
+const isText = (o) => !o.kind || o.kind === "text";
 
 /**
- * The rows to sell. `offers`: { model, upstream, label, input, output, min } in rupiah of cost.
+ * Kie's price rows → what it can be sold as, at cost in rupiah. Chat: the registry's
+ * chat models, at their dearest input and output rates. Media: the models whose price
+ * row is there, in the expected unit, and whose default result the credit covers.
+ */
+export function kieOffers(records, rate, { creditUsd = Infinity, chat = PROVIDER_MODELS.kie || [], media = MEDIA } = {}) {
+  const names = new Map(chat.filter((m) => modelKind(m) === "llm").map((m) => [m.id, m.name]));
+  const tokens = new Map(); // id → dearest US$ per 1M
+  for (const r of records) {
+    if (r.interfaceType !== "chat" || !/^per (million|1M) tokens$/i.test(r.creditUnit)) continue;
+    const [name, ...rest] = String(r.modelDescription).split(",");
+    const id = name.trim().toLowerCase().replace(/[\s.]+/g, "-");
+    const side = /output/i.test(rest.join()) ? "output" : /input|cache/i.test(rest.join()) ? "input" : null;
+    if (!names.has(id) || !side) continue;
+    const seen = tokens.get(id) || { input: 0, output: 0 };
+    tokens.set(id, { ...seen, [side]: Math.max(seen[side], num(r.usdPrice)) });
+  }
+  const offers = [...tokens].map(([id, usd]) => (
+    { id, upstream: `kie/${id}`, label: names.get(id), input: usd.input * rate, output: usd.output * rate, min: 0 }));
+  for (const e of media) {
+    const row = records.find((r) => r.modelDescription === e.price);
+    const usd = num(row?.usdPrice);
+    const size = e.per === "second" ? e.seconds?.default : 1;
+    if (!(usd > 0) || !size || !KIE_UNITS[e.per || "result"]?.test(row.creditUnit) || usd * size > creditUsd + 1e-9) continue;
+    offers.push({
+      kind: e.kind, id: e.id, upstream: `kie/${e.id}`, label: e.name, cost: usd * rate, unitPer: e.per || "",
+      maxSeconds: e.seconds ? e.seconds.max ?? Math.max(...e.seconds.values) : 0,
+    });
+  }
+  return offers;
+}
+
+/**
+ * The rows to sell. `offers`: text `{ model, upstream, label, input, output, min }` in rupiah
+ * of cost per 1M tokens; media `{ kind, id, upstream, label, cost, unitPer, maxSeconds }`.
  * `own`: models from the seller's flat allowance, which win over a resold copy and may be used by packages.
  */
 export function buildRows(offers, own, markup, ownCost) {
   const best = new Map();
-  for (const o of offers) {
+  for (const o of offers.filter(isText)) {
     const model = aliasOf(o.id);
     if (SKIP.test(o.id) || !(o.input > 0) || !(o.output > 0) || Math.max(o.input, o.output) * (1 + markup / 100) > MAX_IDR) continue;
     if (!best.has(model) || typicalCost(o) < typicalCost(best.get(model))) best.set(model, o);
   }
+  const perTokens = { kind: "text", unitIdr: 0, unitPer: "", maxSeconds: 0 };
   const rows = new Map([...best].map(([model, o]) => [model, {
-    model, label: o.label || "", upstream: o.upstream, costInputIdr: Math.ceil(o.input), costOutputIdr: Math.ceil(o.output),
+    ...perTokens, model, label: o.label || "", upstream: o.upstream, costInputIdr: Math.ceil(o.input), costOutputIdr: Math.ceil(o.output),
     inputIdr: priced(o.input, markup), outputIdr: priced(o.output, markup), minIdr: priced(o.min, markup), balanceOnly: 1,
   }]));
   for (const upstream of own) {
@@ -62,8 +116,17 @@ export function buildRows(offers, own, markup, ownCost) {
     const market = rows.get(model);
     const flat = priced(ownCost || 0, markup); // 0 = packages only
     rows.set(model, {
-      model, label: market?.label || "", upstream, costInputIdr: Math.ceil(ownCost || 0), costOutputIdr: Math.ceil(ownCost || 0),
+      ...perTokens, model, label: market?.label || "", upstream, costInputIdr: Math.ceil(ownCost || 0), costOutputIdr: Math.ceil(ownCost || 0),
       inputIdr: market?.inputIdr ?? flat, outputIdr: market?.outputIdr ?? flat, minIdr: 0, balanceOnly: 0,
+    });
+  }
+  for (const o of offers.filter((x) => !isText(x))) {
+    const model = aliasOf(o.id);
+    const unitIdr = priced(o.cost, markup);
+    if (rows.has(model) || SKIP.test(o.id) || !(o.cost > 0) || !(unitIdr <= MAX_UNIT_IDR)) continue;
+    rows.set(model, {
+      model, label: o.label || "", upstream: o.upstream, kind: o.kind, unitIdr, unitPer: o.unitPer, maxSeconds: o.maxSeconds,
+      costInputIdr: Math.ceil(o.cost), costOutputIdr: 0, inputIdr: 0, outputIdr: 0, minIdr: 0, balanceOnly: 1,
     });
   }
   return [...rows.values()];
@@ -75,7 +138,7 @@ async function readState(db) {
 }
 const writeState = (db, state) => db.run(`INSERT INTO kv(scope, key, value) VALUES('store', 'reseller', ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, [JSON.stringify(state)]);
 
-const NO_CREDIT = /insufficient[_ ](balance|credit|funds)/i;
+const NO_CREDIT = /insufficient[_ ](balance|credit|funds)|credits? insufficient/i;
 
 /** Is there credit? Asks for a long answer, so the provider has to set aside a real amount for it. */
 async function hasCredit(node, offers) {
@@ -111,12 +174,81 @@ async function loadProvider(name, nodes, before) {
   }
 }
 
+/** Kie answers errors with HTTP 200 and a code in the body. */
+async function kieData(path, init) {
+  const res = await fetch(`${KIE}${path}`, { ...init, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json();
+  if (json?.code !== 200) throw new Error(`code ${json?.code}: ${json?.msg}`);
+  return json.data;
+}
+
+/** The whole price list. One missing page fails the lot, so no model drops off by accident. */
+async function kiePrices() {
+  const page = async (pageNum) => {
+    const data = await kieData("/client/v1/model-pricing/page", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pageNum, pageSize: 100, modelDescription: "", interfaceType: "" }),
+    });
+    if (!data?.records?.length) throw new Error("empty price page");
+    return data;
+  };
+  const first = await page(1);
+  const pages = num(first.pages);
+  if (pages < 1 || pages > KIE_MAX_PAGES) throw new Error("unexpected page count");
+  const records = [...first.records];
+  const rest = Array.from({ length: pages - 1 }, (_, i) => i + 2);
+  while (rest.length) {
+    for (const data of await Promise.all(rest.splice(0, KIE_PARALLEL).map(page))) records.push(...data.records);
+  }
+  return records;
+}
+
+const kieAccount = async () => (await getProviderConnections({ provider: "kie" })).find((c) => c.isActive !== false && c.apiKey);
+
+/** Refund failed jobs whose customer never came back to ask. */
+async function settleKieJobs(db) {
+  const ago = (ms) => new Date(Date.now() - ms).toISOString();
+  const jobs = db.all(`SELECT * FROM storeJobs WHERE provider = 'kie' AND settled = 0 AND createdAt BETWEEN ? AND ? ORDER BY createdAt DESC LIMIT 50`, [ago(KIE_KEEPS_MS), ago(EVERY_MS / 2)]);
+  const credentials = jobs.length ? await kieAccount() : null;
+  if (!credentials) return;
+  for (const job of jobs) {
+    try {
+      const { status } = parseTask(await getTask(job.id, credentials, AbortSignal.timeout(5000)));
+      if (status === "failed" || status === "completed") await settleVideoJob(job, status === "failed");
+    } catch (e) {
+      console.error(`[store] kie job ${job.id}:`, e.message); // the next run asks again
+    }
+  }
+}
+
+async function loadKie(rate, before) {
+  const name = "kie";
+  const key = (await kieAccount())?.apiKey;
+  if (!key) return { name, status: "missing", offers: [] };
+  let creditUsd = before?.creditUsd;
+  try {
+    const credits = await kieData("/api/v1/chat/credit", { headers: { Authorization: `Bearer ${key}` } });
+    if (!Number.isFinite(credits)) throw new Error("no credit balance");
+    creditUsd = credits * USD_PER_CREDIT;
+    if (creditUsd < KIE_MIN_USD) return { name, prefix: name, status: "empty", creditUsd, offers: [] };
+    if (!rate) throw new Error("no exchange rate");
+    const records = await kiePrices();
+    if (!kieOffers(records, rate).length) throw new Error("no known model in the price list");
+    return { name, prefix: name, status: "ok", creditUsd, offers: kieOffers(records, rate, { creditUsd }) };
+  } catch (e) {
+    console.error("[store] kie prices:", e.message);
+    return { name, prefix: name, status: "failed", creditUsd, offers: [] };
+  }
+}
+
 async function sync() {
   const db = await getAdapter();
+  await settleKieJobs(db); // also when Kie is no longer sold
   const [config, nodes, before] = await Promise.all([getStoreConfig(), getProviderNodes(), readState(db)]);
   const names = Object.keys(PROVIDERS).filter((n) => config[PROVIDERS[n].setting]);
-  const loaded = await Promise.all(names.map((n) => loadProvider(n, nodes, before.providers[n])));
   const rate = await usdIdr(before);
+  const loaded = await Promise.all(names.map((n) => (n === "kie" ? loadKie(rate, before.providers[n]) : loadProvider(n, nodes, before.providers[n]))));
   const stock = config.sellOwn ? await getStock() : null;
   const own = stock?.models || []; // also when sold out: customers with a package still use them; createOrder stops new sales
   const rows = buildRows(loaded.flatMap((l) => l.offers), own, config.markupPct, stock?.usdPerM ? stock.usdPerM * rate : 0);
@@ -129,21 +261,24 @@ async function sync() {
       const old = existing.get(r.model);
       if (old && !old.auto) continue;
       db.run(
-        `INSERT INTO storePrices(model, label, kind, inputIdr, outputIdr, minIdr, costInputIdr, costOutputIdr, upstream, balanceOnly, auto, isActive, updatedAt) VALUES(?, ?, 'text', ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
-         ON CONFLICT(model) DO UPDATE SET label = excluded.label, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr, minIdr = excluded.minIdr,
+        `INSERT INTO storePrices(model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, costInputIdr, costOutputIdr, upstream, balanceOnly, auto, isActive, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
+         ON CONFLICT(model) DO UPDATE SET label = excluded.label, kind = excluded.kind, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr, minIdr = excluded.minIdr,
+           unitIdr = excluded.unitIdr, unitPer = excluded.unitPer, maxSeconds = excluded.maxSeconds,
            costInputIdr = excluded.costInputIdr, costOutputIdr = excluded.costOutputIdr, upstream = excluded.upstream, balanceOnly = excluded.balanceOnly, isActive = 1, updatedAt = excluded.updatedAt`,
-        [r.model, r.label.slice(0, 80), r.inputIdr, r.outputIdr, r.minIdr, r.costInputIdr, r.costOutputIdr, r.upstream, r.balanceOnly, at]);
+        [r.model, r.label.slice(0, 80), r.kind, r.inputIdr, r.outputIdr, r.minIdr, r.unitIdr, r.unitPer, r.maxSeconds, r.costInputIdr, r.costOutputIdr, r.upstream, r.balanceOnly, at]);
     }
     const names = new Set(rows.map((r) => r.model));
     for (const [model, old] of existing) {
       if (old.auto && !names.has(model) && !kept.some((p) => old.upstream?.startsWith(p))) db.run(`UPDATE storePrices SET isActive = 0 WHERE model = ?`, [model]);
     }
-    const providers = Object.fromEntries(loaded.map((l) => [l.name, { status: l.status, prefix: l.prefix, models: rows.filter((r) => l.prefix && r.upstream.startsWith(`${l.prefix}/`)).length }]));
+    const providers = Object.fromEntries(loaded.map((l) => [l.name, {
+      status: l.status, prefix: l.prefix, models: rows.filter((r) => l.prefix && r.upstream.startsWith(`${l.prefix}/`)).length, creditUsd: l.creditUsd,
+    }]));
     writeState(db, { at: Date.now(), rate, providers });
   });
 }
 
-/** Moyra publishes the bank rate it sells dollars at. */
+/** Moyra publishes the bank rate it sells dollars at; asked even when Moyra is not sold. */
 async function usdIdr(before) {
   try {
     const res = await fetch(PROVIDERS.moyra.url, { signal: AbortSignal.timeout(15_000) });
@@ -153,6 +288,7 @@ async function usdIdr(before) {
   return before.rate || 0;
 }
 
+const REFUSAL_GAP_MS = 60_000;
 const job = (globalThis.__storeReseller ??= { running: null, next: 0 });
 
 /** Refresh the list; one run at a time. */
@@ -167,8 +303,8 @@ export function syncPrices() {
 export async function syncPricesIfDue() {
   if (job.running || Date.now() < job.next) return;
   job.next = Date.now() + RETRY_MS;
-  const { sellOwn, sellMoyra, sellKenari } = await getStoreConfig();
-  if (!sellOwn && !sellMoyra && !sellKenari) return;
+  const { sellOwn, sellMoyra, sellKenari, sellKie } = await getStoreConfig();
+  if (!sellOwn && !sellMoyra && !sellKenari && !sellKie) return;
   const state = await readState(await getAdapter());
   if (Date.now() - state.at >= EVERY_MS) syncPrices();
   else job.next = state.at + EVERY_MS;
@@ -176,11 +312,16 @@ export async function syncPricesIfDue() {
 
 /** A provider that refuses a customer's request for lack of credit is not sold through until it is topped up. */
 export async function noteRefusal(upstream, text) {
-  if (!NO_CREDIT.test(text)) return;
+  if (!upstream || !NO_CREDIT.test(text)) return;
+  // A request dearer than what is left is refused while the balance is fine: do not sync for each one.
+  const prefix = upstream.split("/")[0];
+  const refused = (job.refused ??= new Map());
+  if (Date.now() - (refused.get(prefix) || 0) < REFUSAL_GAP_MS) return;
+  refused.set(prefix, Date.now());
   await job.running; // it would write back the state it started with
   const db = await getAdapter();
   const state = await readState(db);
-  const name = Object.keys(state.providers).find((n) => state.providers[n].prefix && upstream?.startsWith(`${state.providers[n].prefix}/`));
+  const name = Object.keys(state.providers).find((n) => state.providers[n].prefix && upstream.startsWith(`${state.providers[n].prefix}/`));
   if (!name || state.providers[name].status === "empty") return;
   console.error(`[store] ${name} is out of credit; its models are off sale until it is topped up`);
   writeState(db, { ...state, providers: { ...state.providers, [name]: { ...state.providers[name], status: "empty" } } });

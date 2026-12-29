@@ -1,45 +1,72 @@
 "use client";
 
 import { useState } from "react";
-import { amount, field, KIND, panel, rp, Segments } from "./ui";
+import { amount, field, KIND, panel, rp, Segments, unitName } from "./ui";
 
 const FEW = 10;
-const BRANDS = [["claude", "Claude"], ["gpt", "GPT"], ["gemini", "Gemini"], ["deepseek", "DeepSeek"], ["kimi", "Kimi"], ["glm", "GLM"], ["grok", "Grok"], ["qwen", "Qwen"], ["minimax", "MiniMax"], ["mimo", "MiMo"], ["muse", "Muse"], ["gemma", "Gemma"], ["nemotron", "Nemotron"], ["hy4", "Hunyuan"], ["mistral", "Mistral"]];
-const brandOf = (p) => BRANDS.find(([start]) => p.model.startsWith(start))?.[1] || "Lainnya";
+// [start of the model id, brand]; the first match wins.
+const BRANDS = [["claude", "Claude"], ["gpt-image", "GPT Image"], ["gpt-4o-image", "GPT Image"], ["gpt", "GPT"], ["gemini", "Gemini"], ["veo", "Google"], ["imagen", "Google"], ["nano-banana", "Google"], ["deepseek", "DeepSeek"], ["kimi", "Kimi"], ["glm", "GLM"], ["grok", "Grok"], ["qwen", "Qwen"], ["wan", "Wan"], ["happywan", "Wan"], ["z-image", "Z-Image"], ["minimax", "MiniMax"], ["hailuo", "MiniMax"], ["mimo", "MiMo"], ["muse", "Muse"], ["gemma", "Gemma"], ["nemotron", "Nemotron"], ["hy4", "Hunyuan"], ["mistral", "Mistral"], ["seed", "ByteDance"], ["bytedance", "ByteDance"], ["flux", "Flux"], ["ideogram", "Ideogram"], ["kling", "Kling"], ["pixverse", "PixVerse"], ["ltx", "LTX"], ["vidu", "Vidu"], ["magi", "Magi"], ["happyhorse", "HappyHorse"], ["elevenlabs", "ElevenLabs"], ["suno", "Suno"], ["ace-", "ACE"]];
+const brandOf = (p) => { const id = p.model.split("/").pop(); return BRANDS.find(([start]) => id.startsWith(start))?.[1] || "Lainnya"; };
 /** Brands on sale and how many models each has, in the order above. */
-export const brands = (prices) => [...BRANDS.map(([, name]) => name), "Lainnya"].map((name) => [name, prices.filter((p) => brandOf(p) === name).length]).filter(([, n]) => n);
+export const brands = (prices) => [...new Set(BRANDS.map(([, name]) => name)), "Lainnya"].map((name) => [name, prices.filter((p) => brandOf(p) === name).length]).filter(([, n]) => n);
+/** Kinds that have at least one model on sale. */
+export const kindsOf = (prices) => Object.keys(KIND).filter((k) => prices.some((p) => p.kind === k));
 
+/** Speech and music are never sold in packages. */
+const packable = (p) => !p.balanceOnly && !p.isFree && p.kind !== "audio" && p.kind !== "music";
+
+/** One cell for text input and output each; media has a single price with its unit and, for video, the length. */
 function priceCells(p, freeDaily) {
   if (p.isFree) return [`Gratis, ${freeDaily} permintaan sehari`];
-  if (p.kind !== "text") return [p.unitIdr ? `${rp(p.unitIdr)} per ${p.kind === "image" ? "gambar" : `video, maks. ${p.maxSeconds} detik`}` : "Hanya lewat paket"];
-  return p.inputIdr + p.outputIdr === 0 ? ["Hanya lewat paket"] : [rp(p.inputIdr), rp(p.outputIdr)];
+  if (p.kind === "text") return p.inputIdr + p.outputIdr === 0 ? ["Hanya lewat paket"] : [rp(p.inputIdr), rp(p.outputIdr)];
+  if (!p.unitIdr) return ["Hanya lewat paket"];
+  const notes = [];
+  if (p.unitPer === "1k") notes.push("Dibulatkan ke atas per 1.000.");
+  if ((p.kind === "video" || p.unitPer === "second") && p.maxSeconds > 0) {
+    const example = Math.min(5, p.maxSeconds);
+    if (p.unitPer === "second") notes.push(`Contoh ${example} detik: ${rp(p.unitIdr * example)}.`);
+    notes.push(`Maks. ${p.maxSeconds} detik.`);
+  }
+  return [<>{rp(p.unitIdr)} per {unitName(p.kind, p.unitPer)}{notes.length > 0 && <span className="block text-xs text-text-muted">{notes.join(" ")}</span>}</>];
 }
 
 export default function Catalog({ prices, freeDaily, className, heading = true }) {
   const [q, setQ] = useState("");
-  const [brand, setBrand] = useState("");
+  const [picked, setKind] = useState("text");
+  const [brandPick, setBrand] = useState("");
   const [all, setAll] = useState(!heading);
-  const found = prices.filter((p) => (!brand || brandOf(p) === brand) && `${p.model} ${p.label || ""} ${KIND[p.kind]}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const match = prices.filter((p) => `${p.model} ${p.label || ""} ${brandOf(p)} ${KIND[p.kind]}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const kinds = kindsOf(prices);
+  // A search that only finds another kind moves there instead of showing nothing.
+  const kind = [picked, ...kinds].find((k) => match.some((p) => p.kind === k)) || (kinds.includes(picked) ? picked : kinds[0]);
+  const list = brands(prices.filter((p) => p.kind === kind));
+  const brand = list.some(([name]) => name === brandPick) ? brandPick : "";
+  const found = match.filter((p) => p.kind === kind && (!brand || brandOf(p) === brand));
   const shown = all || q || brand ? found : found.slice(0, FEW);
-  const inPackage = prices.some((p) => p.balanceOnly) && prices.some((p) => !p.balanceOnly && !p.isFree);
+  const inPackage = prices.some((p) => p.balanceOnly) && prices.some(packable);
   const hasMin = shown.some((p) => p.minIdr > 0);
-  const list = brands(prices);
+  const text = kind === "text" || !kind;
   return (
     <section id="model" className={className}>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          {heading && <h2 className="text-3xl sm:text-4xl">Model dan harga</h2>}
-          <p className={`${heading ? "mt-2 " : ""}max-w-prose text-text-muted`}>Harga per 1 juta token, dipotong dari saldo.{inPackage && " Model bertanda Paket juga bisa dibayar dengan token paket."}</p>
-        </div>
-        {prices.length > 8 && <input aria-label="Cari model" type="search" placeholder="Cari model" className={`${field} sm:max-w-64`} value={q} onChange={(e) => setQ(e.target.value)} />}
+      <div>
+        {heading && <h2 className="text-3xl sm:text-4xl">Model dan harga</h2>}
+        <p className={`${heading ? "mt-2 " : ""}max-w-prose text-text-muted`}>{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}</p>
       </div>
       {!prices.length ? <p className={`${panel} mt-6 p-6 text-text-muted`}>Daftar model sedang disiapkan.</p> : (
         <>
-          {list.length > 2 && <div className="mt-5"><Segments label="Saring menurut pembuat model" options={[["", "Semua"], ...list.map(([name, n]) => [name, `${name} ${n}`])]} value={brand} onChange={setBrand} /></div>}
+          {kinds.length > 1 && <div className="mt-5 flex"><Segments label="Jenis model" options={kinds.map((k) => [k, match.filter((p) => p.kind === k).length]).filter(([k, n]) => n || k === kind).map(([k, n]) => [k, `${KIND[k]} ${n}`])} value={kind} onChange={(k) => { setKind(k); setBrand(""); }} /></div>}
+          {(prices.length > 8 || list.length > 2) && (
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+              {prices.length > 8 && <input aria-label="Cari model" type="search" placeholder="Cari model" className={`${field} sm:max-w-64`} value={q} onChange={(e) => setQ(e.target.value)} />}
+              {list.length > 2 && <select aria-label="Saring menurut pembuat model" className={`${field} sm:max-w-64`} value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">Semua pembuat</option>{list.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}</select>}
+            </div>
+          )}
           <div className={`${panel} mt-4 overflow-x-auto`}>
             <table className="w-full text-left text-sm">
               <thead className="border-b border-border text-text-muted">
-                <tr><th scope="col" className="px-4 py-3 font-medium sm:px-6">Model</th><th scope="col" className="px-3 py-3 text-right font-medium">Input</th><th scope="col" className="px-4 py-3 text-right font-medium sm:px-6">Output</th></tr>
+                <tr><th scope="col" className="px-4 py-3 font-medium sm:px-6">Model</th>{text
+                  ? <><th scope="col" className="px-3 py-3 text-right font-medium">Input</th><th scope="col" className="px-4 py-3 text-right font-medium sm:px-6">Output</th></>
+                  : <th scope="col" className="w-1/2 px-4 py-3 text-right font-medium sm:px-6">Harga</th>}</tr>
               </thead>
               <tbody>
                 {shown.map((p) => {
@@ -48,10 +75,10 @@ export default function Catalog({ prices, freeDaily, className, heading = true }
                     <tr key={p.model} className="border-b border-border-subtle last:border-0 hover:bg-surface-2">
                       <th scope="row" className="px-4 py-3 font-normal sm:px-6">
                         <span className="font-semibold">{p.label || p.model}</span>
-                        {inPackage && !p.balanceOnly && !p.isFree && <span className="ml-2 rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-on-primary">Paket</span>}
+                        {inPackage && packable(p) && <span className="ml-2 rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-on-primary">Paket</span>}
                         <span className="block break-all font-mono text-xs text-text-muted">{p.model}</span>
                       </th>
-                      {cells.map((c, i) => <td key={i} colSpan={cells.length === 1 ? 2 : 1} className="px-3 py-3 text-right tabular-nums last:pr-4 last:sm:pr-6">{c}{p.minIdr > 0 && i === 0 && <span aria-hidden="true">*</span>}</td>)}
+                      {cells.map((c, i) => <td key={i} colSpan={text && cells.length === 1 ? 2 : 1} className="px-3 py-3 text-right tabular-nums last:pr-4 last:sm:pr-6">{c}{p.minIdr > 0 && i === 0 && <span aria-hidden="true">*</span>}</td>)}
                     </tr>
                   );
                 })}

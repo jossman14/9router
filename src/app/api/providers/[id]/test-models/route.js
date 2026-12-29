@@ -23,6 +23,8 @@ export async function POST(request, { params }) {
     const alias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
 
     let models = getProviderModels(alias);
+    // Every Kie media test would start a paid task.
+    if (providerId === "kie") models = models.filter((m) => !m.kind || m.kind === "llm");
 
     const baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`;
 

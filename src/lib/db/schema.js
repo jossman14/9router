@@ -4,7 +4,7 @@
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
 // The fork also tracks its additional columns for pre-change backups.
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -402,8 +402,9 @@ export const TABLES = {
       inputIdr: "INTEGER DEFAULT 0",
       outputIdr: "INTEGER DEFAULT 0",
       kind: "TEXT DEFAULT 'text'",
-      unitIdr: "INTEGER DEFAULT 0", // per image or video
-      maxSeconds: "INTEGER DEFAULT 0", // longest video sold at that price
+      unitIdr: "INTEGER DEFAULT 0", // media: per result, or per `unitPer`
+      unitPer: "TEXT DEFAULT ''", // '' = per result, 'second', '1k' (characters)
+      maxSeconds: "INTEGER DEFAULT 0", // longest video or song sold
       isFree: "INTEGER DEFAULT 0",
       isActive: "INTEGER DEFAULT 1",
       sortOrder: "INTEGER DEFAULT 0",
@@ -427,13 +428,13 @@ export const TABLES = {
       completionTokens: "INTEGER DEFAULT 0",
       packageTokens: "INTEGER DEFAULT 0",
       costMicro: "INTEGER DEFAULT 0",
-      units: "INTEGER DEFAULT 0", // images or videos
+      units: "INTEGER DEFAULT 0", // media results (seconds and characters show in costMicro)
       subId: "TEXT", // package that paid for them
       createdAt: "TEXT NOT NULL",
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_su_user ON storeUsage(userId, createdAt)"],
   },
-  // Video jobs started by a customer: who may poll them, on which account, and what to refund if they fail.
+  // Video and music jobs started by a customer: who may poll them, on which account, and what to refund if they fail.
   storeJobs: {
     columns: {
       id: "TEXT PRIMARY KEY",

@@ -8,8 +8,8 @@ import {
 import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLimitGate.js";
 import { getSettings, getProviderConnectionById } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
-import { getKeyAccessContext, enforceKeyAccessResolved, hideUpstreamError } from "../services/keyAccess.js";
-import { finishVideoPoll, isCustomerMistake, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
+import { getKeyAccessContext, enforceKeyAccess, enforceKeyAccessResolved, hideUpstreamError } from "../services/keyAccess.js";
+import { finishVideoPoll, keepsAccount, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { getVideoJob } from "@/lib/store/billing.js";
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -44,6 +44,7 @@ async function resolveGetProvider(request, connectionId) {
 // have created the job, so it is returned to the caller instead of re-sent.
 const CREATE_ROTATION_STATUSES = new Set([
   HTTP_STATUS.UNAUTHORIZED,
+  HTTP_STATUS.PAYMENT_REQUIRED,
   HTTP_STATUS.FORBIDDEN,
   HTTP_STATUS.RATE_LIMITED,
 ]);
@@ -126,13 +127,18 @@ async function doHandleVideoCreate(request, action) {
   const bodyInfo = await readForwardableBody(request);
   if (bodyInfo.error) return bodyInfo.error;
 
+  const access = await getKeyAccessContext(request);
+  if (access?.store) return createSoldJob(request, access, action, bodyInfo.parsed);
+
   const resolved = await resolveVideoProvider(bodyInfo.parsed);
   if (resolved.error) return resolved.error;
   const { provider, model } = resolved;
+  if (provider !== "kie" && new URL(request.url).pathname.includes("/audio/music")) {
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, "Music needs a model from a music provider, e.g. kie/suno-v6-1");
+  }
 
   // Per-key access control: the routed provider/model must be listed. A body
   // we cannot read a model from (multipart) is denied for restricted keys.
-  const access = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccessResolved(
     access, bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
   );
@@ -145,21 +151,31 @@ async function doHandleVideoCreate(request, action) {
     if (denied) return denied;
   }
 
-  if (access?.store) {
-    const clean = storeMediaBody(access, "video", bodyInfo.parsed);
-    if (clean.error) return clean.error;
-    access.videoProvider = provider;
-    // No Idempotency-Key and no chosen account: both could reach another customer's job.
-    return withReservedUnit(access, "video", bodyInfo.parsed.model, () => sendVideoCreate(action, {
-      provider, model, bodyInfo: { raw: JSON.stringify(clean.body), parsed: clean.body, contentType: "application/json" }, preferredConnectionId: null, idempotencyKey: null,
-      prepaid: true,
-    }));
-  }
   return sendVideoCreate(action, {
     provider, model, bodyInfo,
     preferredConnectionId: request.headers.get("x-connection-id") || null,
     idempotencyKey: request.headers.get("idempotency-key") || null, signal: request.signal,
   });
+}
+
+// A customer's video or music job. The gate comes first: their model name is the shop's
+// own, and the price row (not the name) says what runs it.
+async function createSoldJob(request, access, action, parsed) {
+  const requested = parsed?.model ? String(parsed.model) : "";
+  const denied = await enforceKeyAccess(access, requested) || await enforceApiKeyAccess(extractApiKey(request), requested);
+  if (denied) return denied;
+
+  const clean = storeMediaBody(access, access.kind, parsed);
+  if (clean.error) return clean.error;
+  const { provider, model, error } = await resolveVideoProvider({ model: access.upstream });
+  if (error) return errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, "Model ini sedang tidak tersedia. Pilih model lain.");
+  access.videoProvider = provider;
+  const body = { ...clean.body, model: access.upstream };
+  // No Idempotency-Key and no chosen account: both could reach another customer's job.
+  return withReservedUnit(access, access.kind, requested, () => sendVideoCreate(action, {
+    provider, model, bodyInfo: { raw: JSON.stringify(body), parsed: body, contentType: "application/json" }, preferredConnectionId: null, idempotencyKey: null,
+    prepaid: true,
+  }), clean.quantity);
 }
 
 // A paid job is sent without the client's signal: hanging up must not cancel (and refund) work the provider has started.
@@ -235,7 +251,7 @@ async function sendVideoCreate(action, { provider, model, bodyInfo, preferredCon
       return withConnectionHeader(result.response, credentials.connectionId);
     }
 
-    if (prepaid && isCustomerMistake(result.status)) return result.response;
+    if (prepaid && keepsAccount(provider, result.status)) return result.response;
 
     // Record the failure (dashboard shows lastError/errorCode → user sees re-auth is needed)
     const { shouldFallback } = await markAccountUnavailable(
@@ -268,13 +284,14 @@ async function doHandleVideoGet(request, requestId) {
   const access = await getKeyAccessContext(request);
   if (access?.store && access.denied) return access.denied;
   const job = access?.store ? await getVideoJob(access.ownerId, requestId) : null;
-  if (access?.store && !job) return errorResponse(HTTP_STATUS.NOT_FOUND, "Video tidak ditemukan.");
+  if (access?.store && !job) return errorResponse(HTTP_STATUS.NOT_FOUND, access.kind === "music" ? "Musik tidak ditemukan." : "Video tidak ditemukan.");
 
   const preferredConnectionId = job ? job.connectionId : request.headers.get("x-connection-id") || null;
   const provider = job ? job.provider : await resolveGetProvider(request, preferredConnectionId);
 
   const credentials = await getProviderCredentials(provider, null, null, { preferredConnectionId });
   if (!credentials || credentials.allRateLimited) {
+    if (job) return errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, "Status belum bisa dicek. Coba lagi sebentar.");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);
   }
 
@@ -302,8 +319,8 @@ async function doHandleVideoGet(request, requestId) {
     return withConnectionHeader(result.response, credentials.connectionId);
   }
 
-  // A customer polling again and again must not lock the account for everyone.
-  if (!job) {
+  // A customer polling again and again must not lock the account for everyone, nor an old Kie job every Kie model.
+  if (!job && provider !== "kie") {
     await markAccountUnavailable(
       credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
     );

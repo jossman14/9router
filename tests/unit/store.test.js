@@ -126,7 +126,8 @@ describe("gate", () => {
 
   it("refuses endpoints and header placements that are not metered", async () => {
     await reports.adjustBalance(user.id, 1000);
-    for (const p of ["/v1/images/edits", "/v1/audio/speech", "/v1/search", "/v1/web/fetch", "/v1beta/models", "/v1beta/models/smart:generateContent", "/v1/systemone"]) expect(await gate("smart", p)).toBe(403);
+    for (const p of ["/v1/images/edits", "/v1/audio/transcriptions", "/v1/search", "/v1/web/fetch", "/v1beta/models", "/v1beta/models/smart:generateContent", "/v1/systemone"]) expect(await gate("smart", p)).toBe(403);
+    for (const p of ["/v1/audio/speech", "/v1/audio/music"]) expect(await gate("smart", p)).toBe(400);
     expect(await gate("smart", "/v1/chat/completions", { "x-goog-api-key": key })).toBe(401);
     expect(await gate("smart", `/v1/chat/completions?key=${key}`, {})).toBe(401);
     expect(await gate("smart", "/v1/messages", { "x-api-key": key })).toBe("smart");
@@ -583,6 +584,14 @@ describe("running requests", () => {
     expect((await hold(1_000_000)).maxOutput).toBe(33_333);
   });
 
+  it("wants a long answer covered when the model ignores output limits", async () => {
+    db.run(`UPDATE storePrices SET upstream = 'kie/gpt-6-sol' WHERE model = 'smart'`);
+    await reports.adjustBalance(user.id, 50); // 3 rupiah per 1000 output tokens
+    expect((await hold(1, 100)).ok).toBe(true); // asking for one token still holds a long answer
+    expect((await hold(1, 100)).ok).toBe(false);
+    db.run(`UPDATE storePrices SET upstream = NULL WHERE model = 'smart'`);
+  });
+
   it("removes what is billed outside tokens and keeps the customer's own tools", async () => {
     const own = { type: "function", function: { name: "f" } };
     const body = { model: "smart", service_tier: "priority", n: 4, mcp_servers: [{}], tools: [own, { type: "web_search_20250305", name: "web_search" }, { googleSearch: {} }, { name: "g", input_schema: {} }], tool_choice: { type: "web_search" } };
@@ -692,5 +701,366 @@ describe("other abuse", () => {
     const post = (body) => new Request("http://x", { method: "POST", body });
     expect(await readText(post("halo é"), 100)).toBe("halo é");
     await expect(readText(post("a".repeat(101)), 100)).rejects.toMatchObject({ status: 413 });
+  });
+});
+
+// A shop name that differs from the model that answers it, as the price sync or the seller would set it.
+const sell = async (model, upstream, price) => {
+  await reports.savePrice({ model, ...price });
+  db.run(`UPDATE storePrices SET upstream = ?, balanceOnly = 1 WHERE model = ?`, [upstream, model]);
+};
+const rows = (where = "1") => db.all(`SELECT * FROM storePrices WHERE ${where} ORDER BY model`);
+const spent = () => db.get(`SELECT COUNT(*) AS n FROM storeUsage`).n;
+
+describe("kie media through the handlers", () => {
+  const calls = { image: [], video: [], tts: [] };
+  let answer, video, image, tts;
+  const send = (path, body, k = key) => new Request(`http://x${path}`, { method: "POST", headers: { ...bearer(k), "content-type": "application/json" }, body: JSON.stringify(body) });
+  const poll = (path, id, k = key) => video.handleVideoGet(new Request(`http://x${path}/${id}`, { headers: bearer(k) }), id);
+  const ok = (body) => ({ success: true, response: new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }) });
+  const fail = (status, message) => ({ success: false, status, error: message, response: new Response(JSON.stringify({ error: { message } }), { status }) });
+  const connection = () => db.get(`SELECT data FROM providerConnections WHERE provider = 'kie'`).data;
+
+  beforeAll(async () => {
+    vi.doMock("open-sse/handlers/videoCore.js", async (load) => {
+      const real = await load();
+      return { ...real, getVideoConfig: (p) => (p === "kie" ? { baseUrl: "https://kie.test" } : real.getVideoConfig(p)),
+        handleVideoProxyCore: async (o) => { calls.video.push(o); return answer(o); } };
+    });
+    vi.doMock("open-sse/handlers/imageGenerationCore.js", () => ({ handleImageGenerationCore: async (o) => { calls.image.push(o); return answer(o); } }));
+    vi.doMock("open-sse/handlers/ttsCore.js", () => ({ handleTtsCore: async (o) => { calls.tts.push(o); return answer(o); } }));
+    video = await import("../../src/sse/handlers/videoGeneration.js");
+    image = await import("../../src/sse/handlers/imageGeneration.js");
+    tts = await import("../../src/sse/handlers/tts.js");
+  });
+  afterAll(() => { for (const m of ["videoCore", "imageGenerationCore", "ttsCore"]) vi.doUnmock(`open-sse/handlers/${m}.js`); });
+
+  beforeEach(async () => {
+    for (const k of Object.keys(calls)) calls[k].length = 0;
+    db.run(`DELETE FROM providerConnections`);
+    await dbIndex.createProviderConnection({ provider: "kie", authType: "apikey", name: "kie", apiKey: "kie-test" });
+    await sell("film", "kie/wan-2-7", { kind: "video", unitIdr: 1000, unitPer: "second", maxSeconds: 15 });
+    await sell("gambar", "kie/seedream-5-5", { kind: "image", unitIdr: 400 });
+    await sell("suara", "kie/elevenlabs-v4", { kind: "audio", unitIdr: 900, unitPer: "1k" });
+    await sell("lagu", "kie/suno-v6", { kind: "music", unitIdr: 1200 });
+    await reports.adjustBalance(user.id, 10_000);
+  });
+
+  it("works with the real Kie adapters: job, song, picture and speech", async () => {
+    const cores = [["videoCore", "handleVideoProxyCore"], ["imageGenerationCore", "handleImageGenerationCore"], ["ttsCore", "handleTtsCore"]];
+    const real = {};
+    for (const [file, name] of cores) real[name] = (await vi.importActual(`open-sse/handlers/${file}.js`))[name];
+    const tasks = [];
+    let state = "success";
+    const json = (body) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const u = String(url);
+      if (u.endsWith("/createTask")) { tasks.push(JSON.parse(init.body)); return json({ code: 200, data: { taskId: `t${tasks.length}` } }); }
+      if (u.includes("/recordInfo")) {
+        const id = new URL(u).searchParams.get("taskId");
+        const { model } = tasks[id.slice(1) - 1];
+        const file = `https://files.test/${id}.mp3`;
+        return json({ code: 200, data: { model, state, failMsg: "prompt rejected", resultJson: JSON.stringify({ resultUrls: [file] }) } });
+      }
+      return new Response("mp3", { headers: { "content-type": "audio/mpeg" } });
+    }));
+    try {
+      answer = (o) => real[o.modelInfo ? "handleImageGenerationCore" : o.input !== undefined ? "handleTtsCore" : "handleVideoProxyCore"](o);
+      const music = await video.handleVideoCreate(send("/v1/audio/music", { model: "lagu", prompt: "p" }), "generations");
+      expect([music.status, (await music.json()).id]).toEqual([200, "t1"]);
+      const song = await (await poll("/v1/audio/music", "t1")).json();
+      expect([song.status, song.audio[0].url]).toEqual(["completed", "https://files.test/t1.mp3"]);
+      expect(await balance()).toBe(8800 * M);
+
+      await video.handleVideoCreate(send("/v1/videos/generations", { model: "film", prompt: "p", duration: 3 }), "generations");
+      state = "fail";
+      expect((await (await poll("/v1/videos", "t2")).json()).status).toBe("failed");
+      expect(await balance()).toBe(8800 * M);
+      expect(tasks[1].input).toMatchObject({ prompt: "p", duration: 3 });
+
+      state = "success";
+      const [picture, speech] = await Promise.all([
+        image.handleImageGeneration(send("/v1/images/generations", { model: "gambar", prompt: "p", size: "1024x1024" })),
+        tts.handleTts(send("/v1/audio/speech", { model: "suara", input: "halo" })),
+      ]);
+      expect([picture.status, speech.status, speech.headers.get("content-type")]).toEqual([200, 200, "audio/mp3"]);
+      expect(await balance()).toBe(7500 * M);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 20_000);
+
+  it("charges seconds, forwards what it charged, and refunds exactly that on failure", async () => {
+    answer = () => ok({ id: "v1", request_id: "v1", status: "queued" });
+    const res = await video.handleVideoCreate(send("/v1/videos/generations", { model: "film", prompt: "p", duration: "8", resolution: "4k", image_url: "http://10.0.0.1/" }), "generations");
+    expect(res.status).toBe(200);
+    expect(calls.video[0]).toMatchObject({ provider: "kie" });
+    expect(JSON.parse(calls.video[0].rawBody)).toEqual({ model: "wan-2-7", prompt: "p", duration: 8 });
+    expect(await balance()).toBe(2000 * M);
+    expect(db.get(`SELECT units, costMicro, model FROM storeUsage`)).toEqual({ units: 1, costMicro: 8000 * M, model: "film" });
+    answer = () => ok({ id: "v1", status: "failed", error: { message: "Credits insufficient" } });
+    const failed = await (await poll("/v1/videos", "v1")).json();
+    expect(failed.error.message).not.toMatch(/credit/i);
+    await poll("/v1/videos", "v1");
+    expect(await balance()).toBe(10_000 * M);
+    expect(spent()).toBe(0);
+  });
+
+  it("charges the default length when none is asked for", async () => {
+    answer = () => ok({ id: "v2", status: "queued" });
+    await video.handleVideoCreate(send("/v1/videos/generations", { model: "film", prompt: "p" }), "generations");
+    expect(JSON.parse(calls.video[0].rawBody).duration).toBe(5);
+    expect(await balance()).toBe(5000 * M);
+  });
+
+  it("refuses a length it cannot pay for, and one the model or the price does not allow", async () => {
+    const create = (duration) => video.handleVideoCreate(send("/v1/videos/generations", { model: "film", prompt: "p", duration }), "generations").then((r) => r.status);
+    expect(await create(11)).toBe(402); // one second is affordable, eleven are not
+    for (const bad of [1, 16, 2.5, "abc", -5]) expect(await create(bad)).toBe(400);
+    db.run(`UPDATE storePrices SET maxSeconds = 4 WHERE model = 'film'`);
+    expect(await create(5)).toBe(400);
+    expect(await create(undefined)).toBe(400); // the model's default is above the seller's limit
+    expect(calls.video).toEqual([]);
+    expect([await balance(), spent()]).toEqual([10_000 * M, 0]);
+    db.run(`UPDATE users SET balanceMicro = 1500000000 WHERE id = ?`, [user.id]);
+    expect(await create(2)).toBe(402); // the shortest clip costs Rp2.000
+  });
+
+  it("charges speech per started 1000 characters and routes it by the price row", async () => {
+    answer = () => ({ success: true, response: new Response("mp3", { headers: { "content-type": "audio/mpeg" } }) });
+    const res = await tts.handleTts(send("/v1/audio/speech", { model: "suara", input: `  ${"😀".repeat(1001)}  `, voice: "Sarah", speed: 9, instructions: "x" }));
+    expect(res.status).toBe(200);
+    expect(calls.tts[0]).toMatchObject({ provider: "kie", model: "elevenlabs-v4", input: "😀".repeat(1001), responseFormat: "mp3" });
+    expect(calls.tts[0].options ?? {}).not.toHaveProperty("speed");
+    expect(await balance()).toBe((10_000 - 1800) * M);
+    for (const bad of [{ voice: "nobody" }, { response_format: "wav" }, { input: "a".repeat(5001) }, { input: " " }]) {
+      expect((await tts.handleTts(send("/v1/audio/speech", { model: "suara", input: "halo", ...bad }))).status).toBe(400);
+    }
+    expect((await tts.handleTts(send("/v1/audio/speech?response_format=flac", { model: "suara", input: "halo" }))).status).toBe(400);
+    expect(calls.tts).toHaveLength(1);
+    expect(spent()).toBe(1);
+  });
+
+  it("refunds speech that fails or comes back empty, without locking the account for a customer's request", async () => {
+    const say = () => tts.handleTts(send("/v1/audio/speech", { model: "suara", input: "halo" }));
+    for (const bad of [() => ({ success: true, response: new Response("", { headers: { "content-type": "audio/mpeg" } }) }),
+      () => ok({ code: 500, msg: "x" }), () => fail(400, "text rejected"), () => fail(502, "Kie gagal memproses: policy")]) {
+      answer = bad;
+      expect((await say()).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(connection()).not.toContain("modelLock_");
+    answer = () => fail(429, "kie rate limit");
+    const res = await say();
+    expect([res.status, (await res.json()).error.message]).toEqual([429, expect.not.stringMatching(/kie/i)]);
+    expect(connection()).toContain("modelLock_elevenlabs-v4"); // that model only
+    expect(connection()).not.toContain("modelLock___all");
+    expect([await balance(), spent()]).toEqual([10_000 * M, 0]);
+  });
+
+  it("draws with the model behind the shop's name, at any shape Kie supports", async () => {
+    answer = () => ok({ data: [{ url: "u" }] });
+    const res = await image.handleImageGeneration(send("/v1/images/generations", { model: "gambar", prompt: "p", aspect_ratio: "21:9" }));
+    expect(res.status).toBe(200);
+    expect(calls.image[0]).toMatchObject({ modelInfo: { provider: "kie", model: "seedream-5-5" }, body: { model: "kie/seedream-5-5", aspect_ratio: "21:9" } });
+    expect(await balance()).toBe(9600 * M);
+    expect((await image.handleImageGeneration(send("/v1/images/generations", { model: "gambar", prompt: "p", size: "4096x2048" }))).status).toBe(200);
+    expect((await image.handleImageGeneration(send("/v1/images/generations", { model: "gambar", prompt: "p", aspect_ratio: "7:1" }))).status).toBe(400);
+    answer = () => fail(502, "boom");
+    expect((await image.handleImageGeneration(send("/v1/images/generations", { model: "gambar", prompt: "p" }))).status).toBe(502);
+    expect(await balance()).toBe(9200 * M);
+  });
+
+  it("sells music as a job only its buyer can poll, and refunds a failure once", async () => {
+    answer = () => ok({ id: "m1", request_id: "m1", status: "queued" });
+    expect((await video.handleVideoCreate(send("/v1/audio/music", { model: "lagu", prompt: "p", style: "jazz, slow", instrumental: true, max_mode: true }), "generations")).status).toBe(200);
+    expect(JSON.parse(calls.video[0].rawBody)).toEqual({ model: "suno-v6", prompt: "p", style: "jazz, slow", instrumental: true });
+    expect(await balance()).toBe(8800 * M);
+    const other = await accounts.registerUser({ email: "lain@example.com", password: "rahasia-123" });
+    const otherKey = (await accounts.createKey(other.id, "b")).key;
+    expect((await poll("/v1/audio/music", "m1", otherKey)).status).toBe(404);
+    expect(calls.video).toHaveLength(1);
+    answer = () => ok({ id: "m1", status: "completed", audio: [] });
+    await poll("/v1/audio/music", "m1");
+    await poll("/v1/audio/music", "m1");
+    expect([await balance(), spent()]).toEqual([10_000 * M, 0]);
+
+    answer = () => ok({ id: "m2", status: "queued" });
+    await video.handleVideoCreate(send("/v1/audio/music", { model: "lagu", prompt: "p" }), "generations");
+    answer = () => ok({ id: "m2", status: "completed", audio: [{ url: "u" }] });
+    await poll("/v1/audio/music", "m2");
+    answer = () => ok({ id: "m2", status: "failed" });
+    await poll("/v1/audio/music", "m2");
+    expect(await balance()).toBe(8800 * M);
+  });
+
+  it("keeps a model on its own endpoint and never sends a refused request upstream", async () => {
+    const status = async (path, model) => (await video.handleVideoCreate(send(path, { model, prompt: "p" }), "generations")).status;
+    expect([await status("/v1/videos/generations", "lagu"), await status("/v1/audio/music", "film"), await status("/v1/videos/generations", "kie/wan-2-7")]).toEqual([400, 400, 403]);
+    answer = () => fail(422, "prompt rejected");
+    expect(await status("/v1/videos/generations", "film")).toBe(422);
+    expect(connection()).not.toContain("modelLock_");
+    expect(calls.video).toHaveLength(1);
+    expect([await balance(), spent()]).toEqual([10_000 * M, 0]);
+  });
+
+  it("leaves an operator's request as it was", async () => {
+    db.run(`INSERT INTO apiKeys(id, key, name, isActive, createdAt) VALUES('op', 'sk-op', 'hermes', 1, 'x')`);
+    answer = () => ok({ id: "o1", status: "queued" });
+    await video.handleVideoCreate(send("/v1/videos/generations", { model: "kie/wan-2-7", prompt: "p", duration: 99, extra: 1 }, "sk-op"), "generations");
+    expect(JSON.parse(calls.video[0].rawBody)).toEqual({ model: "wan-2-7", prompt: "p", duration: 99, extra: 1 });
+    expect(spent()).toBe(0);
+  });
+});
+
+describe("kie price list", () => {
+  const price = (modelDescription, usdPrice, creditUnit, interfaceType) => ({ modelDescription, usdPrice: String(usdPrice), creditUnit, interfaceType });
+  const chat = (name, side, usd, unit = "per million tokens") => price(`${name}, chat, ${side}`, usd, unit, "chat");
+  const PRICES = [
+    chat("Claude-Opus-4-8", "Input", 2), chat("Claude-Opus-4-8", "Cache Writes", 2.5), chat("Claude-Opus-4-8", "Cached Input", 0.2), chat("Claude-Opus-4-8", "output", 10, "per 1M tokens"),
+    chat("Gemini 3.1 Pro", "Input", 0.5), chat("Gemini 3.1 Pro", "Output", 3.5), chat("Unlisted 9", "Input", 1), chat("Unlisted 9", "Output", 1),
+    price("seedream 5.5, Text to image, 1.5K", 0.02, "per image", "image"),
+    price("wan 2.7 video, text-to-video, 720p", 0.08, "per second", "video"),
+    price("Elevenlabs Text to Speech, v4", 0.05, "per 1000 characters", "music"),
+    price("Suno, Generate Music", 0.06, "per request", "music"),
+    price("kling 2.6, text-to-video, without audio-5.0s", 0.3, "per second", "video"), // unit changed: not sold
+    price("something new, 1K", 0.01, "per image", "image"),
+  ];
+  let reseller, registry, saved, credits, broken, requests;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+
+  beforeAll(async () => {
+    reseller = await import("@/lib/store/reseller.js");
+    registry = (await import("open-sse/providers/index.js")).PROVIDER_MODELS;
+    saved = registry.kie;
+  });
+  beforeEach(async () => {
+    registry.kie = [{ id: "claude-opus-4-8", name: "Claude Opus 4.8" }, { id: "gemini-3-1-pro", name: "Gemini 3.1 Pro" }, { id: "unpriced", name: "x" }];
+    db.run(`DELETE FROM providerConnections`);
+    db.run(`DELETE FROM providerNodes`);
+    db.run(`DELETE FROM storePrices`);
+    delete globalThis.__storeReseller?.refused;
+    await dbIndex.createProviderConnection({ provider: "kie", authType: "apikey", name: "kie", apiKey: "kie-test" });
+    await config.setStoreConfig({ sellKie: true, markupPct: 25 });
+    [credits, broken, requests] = [2000, null, []];
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      requests.push(url);
+      if (url.includes("moyra")) {
+        return broken === "moyra" ? json({}, 500) : json({ fx: { usd_idr: 16000 }, models: [{ id: "moy-1", name: "M", capabilities: ["chat"], pricing: { input: 1, output: 2 } }] });
+      }
+      if (url.includes("/jobs/recordInfo")) return json(url.endsWith("lost") ? { code: 404, msg: "gone" } : { code: 200, data: { state: url.endsWith("bad") ? "fail" : "generating" } });
+      if (url.endsWith("/chat/completions")) return json({});
+      if (url.endsWith("/chat/credit")) return json(broken === "credit" ? { code: 401, msg: "no" } : { code: 200, data: credits });
+      const { pageNum } = JSON.parse(init.body);
+      if (broken === "page" && pageNum === 3) return json({ code: 500, msg: "busy" });
+      return json({ code: 200, data: { pages: 5, records: PRICES.filter((_, i) => i % 5 === pageNum - 1) } });
+    }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  afterAll(() => { registry.kie = saved; });
+
+  it("refunds a failed job nobody asked about, once", async () => {
+    const at = new Date(Date.now() - 2 * 3600_000).toISOString();
+    db.run(`UPDATE users SET balanceMicro = 0 WHERE id = ?`, [user.id]);
+    for (const id of ["lost", "bad", "busy"]) {
+      db.run(`INSERT INTO storeUsage(userId, keyId, model, units, costMicro, createdAt) VALUES(?, 'k', 'suno-v6', 1, 700, ?)`, [user.id, at]);
+      db.run(`INSERT INTO storeJobs(id, userId, usageId, provider, createdAt) VALUES(?, ?, ?, 'kie', ?)`, [id, user.id, db.get(`SELECT last_insert_rowid() AS id`).id, at]);
+    }
+    await reseller.syncPrices();
+    await reseller.syncPrices();
+    expect(Number(db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [user.id]).balanceMicro)).toBe(700);
+    expect(db.all(`SELECT id FROM storeJobs WHERE settled = 0 AND provider = 'kie' AND createdAt = ?`, [at]).map((j) => j.id).sort()).toEqual(["busy", "lost"]);
+  });
+
+  it("lists chat and media at cost plus markup", async () => {
+    await reseller.syncPrices();
+    expect(rows().map((r) => r.model)).toEqual(["claude-opus-4-8", "elevenlabs-v4", "gemini-3-1-pro", "seedream-5-5", "suno-v6", "suno-v6-1", "suno-v6-1-wild", "suno-v6-mini", "suno-v6-wild", "wan-2-7"]);
+    const by = Object.fromEntries(rows().map((r) => [r.model, r]));
+    expect(by["claude-opus-4-8"]).toMatchObject({ kind: "text", upstream: "kie/claude-opus-4-8", costInputIdr: 40_000, inputIdr: 50_000, outputIdr: 200_000, balanceOnly: 1, auto: 1 });
+    expect(by["wan-2-7"]).toMatchObject({ kind: "video", upstream: "kie/wan-2-7", unitIdr: 1600, unitPer: "second", maxSeconds: 15, costInputIdr: 1280, balanceOnly: 1, isActive: 1 });
+    expect(by["seedream-5-5"]).toMatchObject({ kind: "image", unitIdr: 400, unitPer: "", maxSeconds: 0 });
+    expect(by["elevenlabs-v4"]).toMatchObject({ kind: "audio", unitIdr: 1000, unitPer: "1k" });
+    expect(by["suno-v6"]).toMatchObject({ kind: "music", unitIdr: 1200, unitPer: "" });
+    expect(await reseller.resellerState()).toMatchObject({ rate: 16000, providers: { kie: { status: "ok", models: 10, creditUsd: 10 } } });
+    const shown = (await reports.publicPrices()).find((p) => p.model === "wan-2-7");
+    expect(Object.keys(shown).sort()).toEqual(["balanceOnly", "exampleRatio", "exampleSeconds", "inputIdr", "isFree", "kind", "label", "maxSeconds", "minIdr", "model", "outputIdr", "unitIdr", "unitPer"]);
+  });
+
+  it("sells only media the credit covers, nothing when it is gone", async () => {
+    credits = 40; // US$0.20: not five seconds of Wan (US$0.40)
+    await reseller.syncPrices();
+    expect(rows("isActive = 1").map((r) => r.model)).toContain("seedream-5-5");
+    expect(rows("model = 'wan-2-7'")).toEqual([]);
+    credits = 19;
+    await reseller.syncPrices();
+    expect(rows("isActive = 1")).toEqual([]);
+    expect((await reseller.resellerState()).providers.kie).toMatchObject({ status: "empty", creditUsd: 0.095, models: 0 });
+  });
+
+  it("keeps the old prices when any part of the sync fails, and leaves the seller's rows alone", async () => {
+    await reseller.syncPrices();
+    await reports.savePrice({ model: "wan-2-7", kind: "video", unitIdr: 9999 }); // a form without unitPer or maxSeconds
+    expect(rows("model = 'wan-2-7'")[0]).toMatchObject({ auto: 0, unitPer: "second", maxSeconds: 15, upstream: "kie/wan-2-7" });
+    for (const part of ["page", "credit"]) {
+      broken = part;
+      await reseller.syncPrices();
+      expect((await reseller.resellerState()).providers.kie.status).toBe("failed");
+      expect(rows("isActive = 1")).toHaveLength(10);
+    }
+    broken = null;
+    credits = 0;
+    await reseller.syncPrices();
+    expect(rows("isActive = 1").map((r) => [r.model, r.unitIdr])).toEqual([["wan-2-7", 9999]]);
+    credits = 2000;
+    await reseller.syncPrices();
+    expect(rows("model = 'wan-2-7'")[0].unitIdr).toBe(9999);
+    expect(rows("isActive = 1")).toHaveLength(10);
+  });
+
+  it("takes a source off sale when it is switched off, even while it fails", async () => {
+    await dbIndex.createProviderNode({ type: "openai-compatible", name: "moyra", prefix: "moy", baseUrl: "https://moyra.ai.id/v1", apiType: "chat", id: "openai-compatible-chat-moy" });
+    await dbIndex.createProviderConnection({ provider: "openai-compatible-chat-moy", authType: "apikey", name: "moy", apiKey: "m" });
+    await config.setStoreConfig({ sellMoyra: true });
+    await reseller.syncPrices();
+    expect(rows("model = 'moy-1' AND isActive = 1")).toHaveLength(1);
+    broken = "moyra";
+    await reseller.syncPrices();
+    expect(rows("model = 'moy-1' AND isActive = 1")).toHaveLength(1); // no answer: prices stay
+    expect(rows("kind = 'video' AND isActive = 1")).toHaveLength(1); // the last rate still prices Kie
+    await config.setStoreConfig({ sellMoyra: false });
+    await reseller.syncPrices();
+    expect(rows("model = 'moy-1' AND isActive = 1")).toEqual([]);
+    broken = "page";
+    await config.setStoreConfig({ sellKie: false });
+    await reseller.syncPrices();
+    expect(rows("isActive = 1")).toEqual([]);
+  });
+
+  it("goes off sale when Kie says the credit is gone, without a sync for every refusal", async () => {
+    await reseller.syncPrices();
+    requests.length = 0;
+    const asked = () => requests.filter((u) => u.endsWith("/chat/credit")).length;
+    await reseller.noteRefusal("kie/wan-2-7", "[402]: Credits insufficient"); // credit is fine: one clip was too dear
+    await reseller.noteRefusal("kie/wan-2-7", "[402]: Credits insufficient");
+    expect(asked()).toBe(1);
+    expect(rows("isActive = 1")).toHaveLength(10);
+    delete globalThis.__storeReseller.refused;
+    credits = 0;
+    await reseller.noteRefusal("kie/wan-2-7", "Credits insufficient");
+    expect(rows("isActive = 1")).toEqual([]);
+  });
+
+  it("runs on the hour when Kie is the only source", async () => {
+    globalThis.__storeReseller.next = 0;
+    await reseller.syncPricesIfDue();
+    await globalThis.__storeReseller.running;
+    expect(rows("isActive = 1")).toHaveLength(10);
+  });
+
+  it("validates units and keeps packages to what they can pay for", async () => {
+    for (const bad of [{ kind: "image", unitPer: "second" }, { kind: "video", unitPer: "1k", maxSeconds: 5 }, { kind: "audio", unitPer: "second" },
+      { kind: "music", unitPer: "second" }, { kind: "video", maxSeconds: 61 }, { kind: "video" }, { kind: "film" }]) {
+      await expect(reports.savePrice({ model: "x", unitIdr: 1, ...bad })).rejects.toMatchObject({ status: 400 });
+    }
+    for (const kind of ["audio", "music"]) await expect(reports.savePackage({ name: "x", kind, priceIdr: 1, tokenQuota: 1, durationDays: 1 })).rejects.toMatchObject({ status: 400 });
   });
 });

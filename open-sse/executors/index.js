@@ -40,6 +40,7 @@ import { ClaudeExecutor } from "./claude.js";
 import { MinimaxCodeExecutor } from "./minimax-code.js";
 import { DevinCliExecutor } from "./devin-cli.js";
 import { MistralExecutor } from "./mistral.js";
+import { KieExecutor } from "./kie.js";
 
 const executors = {
   antigravity: new AntigravityExecutor(),
@@ -97,6 +98,7 @@ const executors = {
   // vertex / vertex-partner already uses.
   "bedrock-xai": new BedrockExecutor("bedrock-xai"),
   brx: new BedrockExecutor("bedrock-xai"), // Alias for bedrock-xai
+  kie: new KieExecutor(),
 };
 
 const defaultCache = new Map();

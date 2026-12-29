@@ -1,9 +1,10 @@
 // What a store customer may call and how each request is paid for.
 // Order of payment: free model → package tokens (soonest expiry first) → balance.
-// Text is charged after the answer, by tokens. Images and videos are reserved
-// before the request and given back if it fails.
+// Text is charged after the answer, by tokens. Media (images, video, speech, music)
+// is reserved before the request and given back if it fails.
 // No imports from the usage repo: it imports this file.
 import crypto from "node:crypto";
+import { mediaModel } from "open-sse/providers/kie/index.js";
 import { getAdapter } from "../db/driver.js";
 import { covers } from "./catalog.js";
 import { getStoreConfig } from "./config.js";
@@ -43,7 +44,8 @@ function spend(db, sub, amount, at) {
     [amount, sub.weekIndex, sub.weekUsed + amount, at, sub.id]);
 }
 
-const paysFor = (price, kind) => (sub) => sub.kind === kind && covers(sub.models, price);
+// A package pays per result, so never for a model sold by the second or by length.
+const paysFor = (price, kind) => (sub) => sub.kind === kind && !price.unitPer && covers(sub.models, price);
 
 /** Start of the current day in Jakarta (UTC+7), as a UTC ISO string. */
 export function jakartaDayStart(now = Date.now()) {
@@ -52,7 +54,17 @@ export function jakartaDayStart(now = Date.now()) {
   return new Date(Math.floor((now + offset) / day) * day - offset).toISOString();
 }
 
-const ENDPOINTS = { text: "/v1/chat/completions", image: "/v1/images/generations", video: "/v1/videos/generations" };
+const ENDPOINTS = {
+  text: "/v1/chat/completions", image: "/v1/images/generations", video: "/v1/videos/generations",
+  audio: "/v1/audio/speech", music: "/v1/audio/music",
+};
+
+/** The fewest units a request for a media model can be billed as. */
+function minQuantity({ unitPer, upstream, model }) {
+  const route = upstream || model;
+  const seconds = unitPer === "second" && route.startsWith("kie/") ? mediaModel(route.slice(4))?.seconds : null;
+  return seconds ? seconds.min ?? Math.min(...seconds.values) : 1;
+}
 const wib = (iso) => `${new Date(iso).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} WIB`;
 
 export async function getStoreAllowance(userId) {
@@ -80,7 +92,7 @@ export async function getStoreAllowance(userId) {
       if (subs.some((s) => s.available > 0)) return { ok: true };
       // An unpriced model is only usable through a package.
       if (kind === "text" ? Number(user.balanceMicro) > 0 && Number(user.balanceMicro) >= price.minIdr * MICRO && price.inputIdr + price.outputIdr > 0
-        : price.unitIdr > 0 && Number(user.balanceMicro) >= price.unitIdr * MICRO) return { ok: true };
+        : price.unitIdr > 0 && Number(user.balanceMicro) >= price.unitIdr * minQuantity(price) * MICRO) return { ok: true };
       const next = subs.filter((s) => !s.expiresAt || s.weekResetsAt < s.expiresAt).map((s) => s.weekResetsAt).sort()[0];
       if (next) {
         return deny(429, "weekly_limit", `Kuota minggu ini sudah habis. Terisi lagi ${wib(next)}, atau isi saldo untuk lanjut sekarang.`);
@@ -97,6 +109,9 @@ const HOLD_MS = 15 * 60_000;
 const DEFAULT_OUTPUT_TOKENS = 8192;
 const MAX_HELD_OUTPUT_TOKENS = 32_000;
 const MIN_OUTPUT_TOKENS = 1024;
+// Tried: these answer at full length whatever output limit is sent, so the balance must cover a long answer first.
+const IGNORES_LIMIT = /^kie\/(gpt|grok|kimi|deepseek)-/;
+const UNLIMITED_OUTPUT_TOKENS = 16_384;
 
 /**
  * Set aside what a text request is expected to cost, on top of the customer's requests
@@ -128,9 +143,10 @@ export async function holdText({ userId, model, input, output }) {
   if (tokens <= 0 && micro < price.minIdr * MICRO) return { ok: false };
   take(input, price.inputIdr);
   const affordable = micro < 0 ? 0 : tokens + (price.outputIdr > 0 ? Math.floor(micro / price.outputIdr) : micro > 0 ? MAX_HELD_OUTPUT_TOKENS : 0);
-  if (micro < 0 || affordable <= 0) return { ok: false };
+  const unlimited = IGNORES_LIMIT.test(price.upstream || model);
+  if (micro < 0 || affordable < (unlimited ? UNLIMITED_OUTPUT_TOKENS : 1)) return { ok: false };
 
-  const wanted = output || DEFAULT_OUTPUT_TOKENS;
+  const wanted = unlimited ? Math.max(output || 0, UNLIMITED_OUTPUT_TOKENS) : output || DEFAULT_OUTPUT_TOKENS;
   const maxOutput = affordable < (output || MAX_HELD_OUTPUT_TOKENS) ? Math.max(MIN_OUTPUT_TOKENS, affordable) : null;
   const id = crypto.randomUUID();
   mine.set(id, { input, output: Math.min(wanted, maxOutput ?? wanted, MAX_HELD_OUTPUT_TOKENS), inputIdr: price.inputIdr, outputIdr: price.outputIdr, minMicro: price.minIdr * MICRO, until: Date.now() + HOLD_MS });
@@ -185,15 +201,20 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
   );
 }
 
-/** Pay for one image or video up front. Returns the usage id, or null when nothing covers it. */
-export async function reserveMedia({ userId, keyId, model, kind }) {
+/**
+ * Pay for one media result up front. `quantity` is what a balance pays for (seconds,
+ * thousands of characters, or 1); a package pays one unit per result.
+ * Returns the usage id, or null when nothing covers it.
+ */
+export async function reserveMedia({ userId, keyId, model, kind, quantity = 1 }) {
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return null;
   const db = await getAdapter();
   return db.transaction(() => {
     const at = new Date().toISOString();
     const price = db.get(`SELECT * FROM storePrices WHERE model = ? AND kind = ? AND isActive = 1`, [model, kind]);
     if (!price) return null;
     const sub = activeSubs(db, userId, at).find((s) => paysFor(price, kind)(s) && s.available > 0);
-    const costMicro = sub ? 0 : price.unitIdr * MICRO;
+    const costMicro = sub ? 0 : price.unitIdr * quantity * MICRO;
     if (sub) spend(db, sub, 1, at);
     else if (!costMicro || db.run(`UPDATE users SET balanceMicro = balanceMicro - ? WHERE id = ? AND balanceMicro >= ?`, [costMicro, userId, costMicro]).changes !== 1) return null;
     db.run(`INSERT INTO storeUsage(userId, keyId, model, units, subId, costMicro, createdAt) VALUES(?, ?, ?, 1, ?, ?, ?)`, [userId, keyId, model, sub?.id || null, costMicro, at]);

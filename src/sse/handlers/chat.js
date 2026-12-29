@@ -40,7 +40,7 @@ import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { stripFootersFromMessages } from "open-sse/handlers/chatCore/responseFooter.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels, hideUpstreamError, limitStoreRequest } from "../services/keyAccess.js";
 import { holdRequest } from "../services/storeText.js";
-import { isCustomerMistake } from "../services/storeMedia.js";
+import { keepsAccount } from "../services/storeMedia.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
 import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
@@ -258,7 +258,16 @@ async function doHandleChat(request, clientRawRequest, setReleaseApiKey, safeRel
   // Customers ask for the shop's name of a model; billing keeps that name, routing uses the real one.
   const target = keyAccess?.store ? keyAccess.upstream : modelStr;
   if (keyAccess?.store) body.model = target;
-  return hideUpstreamError(keyAccess, await routeChat(body, target, contextMarker, { clientRawRequest, request, apiKey, settings, keyAccess, sessionId, safeReleaseApiKey }));
+  const response = await hideUpstreamError(keyAccess, await routeChat(body, target, contextMarker, { clientRawRequest, request, apiKey, settings, keyAccess, sessionId, safeReleaseApiKey }));
+  return keyAccess?.store ? readToEnd(response) : response;
+}
+
+/** The token count comes last in a stream. Read it even when the customer hangs up early, or the answer would be free. */
+function readToEnd(response) {
+  if (!response.body || !/event-stream|ndjson/.test(response.headers.get("content-type") || "")) return response;
+  const [client, meter] = response.body.tee();
+  meter.pipeTo(new WritableStream()).catch(() => {}); // the client's copy reports the error
+  return new Response(client, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 async function routeChat(body, modelStr, contextMarker, context) {
@@ -676,7 +685,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     // Inside a combo any error just hands off to the next model, without locking the
     // account, so the next request starts again from the combo's first model.
     // A customer's malformed request must not lock the account for everyone else.
-    const shouldFallback = inCombo || (provider === "antigravity" && quotaResetMs) || (context.keyAccess?.store && isCustomerMistake(result.status))
+    const shouldFallback = inCombo || (provider === "antigravity" && quotaResetMs) || (context.keyAccess?.store && keepsAccount(provider, result.status))
       ? true
       : (await markAccountUnavailable(credentials.connectionId, result.status, result.rawError || result.error, provider, model, resetsAtMs)).shouldFallback;
 
