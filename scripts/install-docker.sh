@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 9Router SantaiNetwork Edition — Docker Installer & Orchestrator
+# 9Router Jossman Edition — Docker Installer & Orchestrator
 # ==============================================================
 #
 # Installs and runs the hardened 9Router containerized stack:
@@ -63,7 +63,7 @@ fi
 INSTALL_DIR="${INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
 GATEWAY_PORT="${GATEWAY_PORT:-20128}"
 PUBLIC_PORT="${PUBLIC_PORT:-20140}"
-APP_NAME="${APP_NAME:-SantaiNetwork}"
+APP_NAME="${APP_NAME:-Jossman}"
 INITIAL_PASSWORD="${INITIAL_PASSWORD:-}"
 DATABASE_URL="${DATABASE_URL:-}"
 POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-}"

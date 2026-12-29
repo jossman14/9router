@@ -141,7 +141,7 @@ export default function FooterSettingsPageClient() {
         <p className="text-sm text-text-muted mt-1">
           Shown under each assistant reply in Basic Chat. Toggle details or add your own custom footer text.
         </p>
-        <p className="text-[11px] text-text-subtle mt-1">Modified by SantaiNetwork</p>
+        <p className="text-[11px] text-text-subtle mt-1">Modified by Jossman</p>
       </div>
 
       {/* Server-side footer — applies to ALL API clients */}
@@ -313,7 +313,7 @@ export default function FooterSettingsPageClient() {
           }}
           rows={3}
           maxLength={500}
-          placeholder="e.g. Powered by SantaiNetwork"
+          placeholder="e.g. Powered by Jossman"
           className={`mt-2 w-full rounded-[12px] border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-primary/50 ${footer.loaded && footer.enabled ? "" : "opacity-40"}`}
         />
         <p className="mt-1 text-right text-[11px] text-text-subtle">{footer.customMessage.length}/500</p>

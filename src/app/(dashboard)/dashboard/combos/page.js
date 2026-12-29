@@ -1204,7 +1204,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
             options={STRATEGY_OPTIONS}
             value={current}
             onChange={(e) => onSetStrategy({ fallbackStrategy: e.target.value })}
-            selectClassName="py-1 px-2 text-xs h-8"
+            selectClassName="h-8 py-0! pl-2.5! text-xs!"
             aria-label={`Strategy for ${combo.name}`}
           />
         </div>

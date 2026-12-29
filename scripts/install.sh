@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 9Router SantaiNetwork Edition — One-Line Installer
+# 9Router Jossman Edition — One-Line Installer
 # ==================================================
 #
 # Installs and runs the complete hardened 9Router stack:

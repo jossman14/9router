@@ -37,14 +37,14 @@ export function renderFooterText(template, ctx = {}) {
 
 export function hasFooterSignature(text) {
   if (!text || typeof text !== "string") return false;
-  return /(?:---\s*\r?\n\s*(?:by SantaiNetwork|via 9Router|_via 9Router_)|by SantaiNetwork\s*·|\bvia 9Router\b)/i.test(text);
+  return /(?:---\s*\r?\n\s*(?:by (?:SantaiNetwork|Jossman)|via 9Router|_via 9Router_)|by (?:SantaiNetwork|Jossman)\s*·|\bvia 9Router\b)/i.test(text);
 }
 
 export function stripFooterFromText(text) {
   if (typeof text !== "string") return text;
   return text
-    .replace(/(?:\r?\n)+---\s*(?:\r?\n)+\s*(?:by SantaiNetwork|via 9Router|_via 9Router_)[^\r\n]*/gi, "")
-    .replace(/(?:\r?\n)+by SantaiNetwork\s*·[^\r\n]*/gi, "")
+    .replace(/(?:\r?\n)+---\s*(?:\r?\n)+\s*(?:by (?:SantaiNetwork|Jossman)|via 9Router|_via 9Router_)[^\r\n]*/gi, "")
+    .replace(/(?:\r?\n)+by (?:SantaiNetwork|Jossman)\s*·[^\r\n]*/gi, "")
     .trimEnd();
 }
 
@@ -165,7 +165,7 @@ export function wrapOpenAIStreamWithFooter(readable, template, baseCtx = {}) {
     if (injected) return;
     injected = true;
     if (sawToolCalls) return;
-    // If the stream already emitted a SantaiNetwork/9Router footer, do not inject duplicate!
+    // If the stream already emitted a 9Router footer, do not inject duplicate!
     if (hasFooterSignature(streamedContent)) return;
     const chunk = footerChunk();
     const text = renderFooterText(template, { ...baseCtx, usage: capturedUsage || baseCtx.usage });

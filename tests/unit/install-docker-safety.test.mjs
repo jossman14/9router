@@ -171,7 +171,7 @@ test("install-docker.sh --help displays usage and critical options", () => {
     stdio: ["ignore", "pipe", "pipe"],
   });
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /9Router SantaiNetwork Edition — Docker Installer/);
+  assert.match(r.stdout, /9Router Jossman Edition — Docker Installer/);
   assert.match(r.stdout, /--yes/);
   assert.match(r.stdout, /--upgrade/);
   assert.match(r.stdout, /--stop/);

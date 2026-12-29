@@ -47,7 +47,7 @@ export default function ProfilePage() {
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
   const [loading, setLoading] = useState(true);
-  const [appName, setAppName] = useState("SantaiNetwork");
+  const [appName, setAppName] = useState("Jossman");
   const [brandStatus, setBrandStatus] = useState({ type: "", message: "" });
   const [brandLoading, setBrandLoading] = useState(false);
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
@@ -286,7 +286,7 @@ export default function ProfilePage() {
   };
 
   const handleSaveAppName = async () => {
-    const trimmed = appName.trim() || "SantaiNetwork";
+    const trimmed = appName.trim() || "Jossman";
     setBrandLoading(true);
     setBrandStatus({ type: "", message: "" });
     try {
@@ -1045,7 +1045,7 @@ export default function ProfilePage() {
               <p className="text-xs sm:text-sm text-text-muted">Choose dashboard appearance. Setting applies only to this browser.</p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Dashboard Style">
-              {[{ value: "santai", label: "SantaiNetwork", description: "Current interface" }, { value: "friend", label: "TailAdmin", description: "Friend bundle interface" }].map((option) => (
+              {[{ value: "santai", label: "Default", description: "Current interface" }, { value: "friend", label: "TailAdmin", description: "Friend bundle interface" }].map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -1103,7 +1103,7 @@ export default function ProfilePage() {
               <div className="flex-1">
                 <Input
                   type="text"
-                  placeholder="SantaiNetwork"
+                  placeholder="Jossman"
                   value={appName}
                   onChange={(e) => setAppName(e.target.value)}
                   maxLength={50}

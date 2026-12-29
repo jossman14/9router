@@ -2,7 +2,7 @@ import pkg from "../../../package.json" with { type: "json" };
 
 // App configuration
 export const APP_CONFIG = {
-  name: process.env.NEXT_PUBLIC_APP_NAME || "SantaiNetwork",
+  name: process.env.NEXT_PUBLIC_APP_NAME || "Jossman",
   description: "AI Infrastructure Management",
   version: pkg.version,
   // Fork label, display only. pkg.version stays the upstream version used by update checks.
@@ -10,7 +10,7 @@ export const APP_CONFIG = {
   // (Go gateway cutover), minor = feature sets (per-key quota, credit guard,
   // branding), patch = fixes on top. Bump minor per feature batch in
   // CHANGELOG.SantaiNetwork.md.
-  forkName: "SantaiNetwork",
+  forkName: "Jossman",
   forkVersion: "0.3.0",
 };
 

@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = {
     audioInput: { enabled: true, roundRobin: false, models: [] },
     videoInput: { enabled: false, roundRobin: false, models: [] },
   },
-  appName: process.env.APP_NAME || process.env.NEXT_PUBLIC_APP_NAME || "SantaiNetwork",
+  appName: process.env.APP_NAME || process.env.NEXT_PUBLIC_APP_NAME || "Jossman",
   // CodeBuddy credit guard: disable seats when remaining credits fall to thresholdPercent.
   codebuddyCreditGuard: { enabled: true, thresholdPercent: 10 },
   requireLogin: true,

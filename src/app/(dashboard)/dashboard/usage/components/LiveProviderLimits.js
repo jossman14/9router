@@ -9,7 +9,7 @@ const NEAR_LIMIT = 0.8;
 
 function Meter({ label, used, limit }) {
   const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  const tone = limit > 0 && used >= limit ? "bg-red-500" : pct >= NEAR_LIMIT * 100 ? "bg-amber-500" : "bg-emerald-500";
+  const tone = limit > 0 && used >= limit ? "bg-danger" : pct >= NEAR_LIMIT * 100 ? "bg-warning" : "bg-success";
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex justify-between text-xs text-text-muted">
@@ -17,7 +17,7 @@ function Meter({ label, used, limit }) {
         <span className="tabular-nums text-text-main">{used}{limit > 0 ? ` / ${limit}` : " · no limit"}</span>
       </div>
       <div
-        className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
         role="progressbar"
         aria-label={label}
         aria-valuenow={used}
@@ -31,12 +31,12 @@ function Meter({ label, used, limit }) {
 }
 
 function statusOf(p) {
-  if (p.queued > 0) return { text: `${p.queued} queued`, cls: "text-red-600 dark:text-red-400" };
+  if (p.queued > 0) return { text: `${p.queued} queued`, cls: "text-danger" };
   const full = (p.concurrency > 0 && p.activeConcurrency >= p.concurrency) || (p.rpm > 0 && p.inWindow >= p.rpm);
-  if (full) return { text: "At limit · spilling", cls: "text-red-600 dark:text-red-400" };
+  if (full) return { text: "At limit · spilling", cls: "text-danger" };
   const near = (p.concurrency > 0 && p.activeConcurrency >= p.concurrency * NEAR_LIMIT) || (p.rpm > 0 && p.inWindow >= p.rpm * NEAR_LIMIT);
-  if (near) return { text: "Near limit", cls: "text-amber-600 dark:text-amber-400" };
-  if (p.activeConcurrency > 0 || p.inWindow > 0) return { text: "Active", cls: "text-emerald-600 dark:text-emerald-400" };
+  if (near) return { text: "Near limit", cls: "text-warning" };
+  if (p.activeConcurrency > 0 || p.inWindow > 0) return { text: "Active", cls: "text-success" };
   return { text: "Idle", cls: "text-text-muted" };
 }
 
@@ -75,7 +75,7 @@ export default function LiveProviderLimits() {
         <h3 className="text-sm font-semibold">Live provider limits</h3>
         <span className="text-xs text-text-muted">updates every {POLL_MS / 1000}s · RPM = last 60s</span>
       </div>
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && <p className="text-xs text-danger">{error}</p>}
       {!error && shown.length === 0 && (
         <p className="text-sm text-text-muted">No provider has a concurrency or RPM limit set, and none has traffic right now. Set limits under Providers → connection.</p>
       )}

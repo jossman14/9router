@@ -400,7 +400,7 @@ export default function Sidebar({ onClose, compact = false }) {
 
         {/* Footer attribution */}
         <div className={cn("px-6 py-3 border-t border-border-subtle", compact && "lg:hidden")}>
-          <p className="text-[10px] text-text-subtle">Modified by SantaiNetwork</p>
+          <p className="text-[10px] text-text-subtle">Modified by Jossman</p>
         </div>
       </aside>
 

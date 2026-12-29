@@ -27,7 +27,7 @@ services:
         condition: service_healthy
         required: false
     environment:
-      - APP_NAME=${APP_NAME:-SantaiNetwork}
+      - APP_NAME=${APP_NAME:-Jossman}
       - DATA_DIR=/app/data
       - NODE_ENV=production
       - NODE_OPTIONS=--max-old-space-size=512

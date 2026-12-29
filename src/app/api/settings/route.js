@@ -88,7 +88,7 @@ export async function PATCH(request) {
     delete body.workerTopology;
 
     if (Object.prototype.hasOwnProperty.call(body, "appName")) {
-      body.appName = String(body.appName ?? "").trim().slice(0, 50) || "SantaiNetwork";
+      body.appName = String(body.appName ?? "").trim().slice(0, 50) || "Jossman";
     }
 
     // CodeBuddy credit guard: keep the shape { enabled, thresholdPercent } and clamp

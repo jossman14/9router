@@ -89,11 +89,11 @@ const pick = (conns) => {
 };
 
 test("only stale accounts left → they are tried instead of none", () => {
-  const only = { id: "srb", testStatus: "unavailable", modelLock_auto: pastIso() };
+  const only = { id: "srb", testStatus: "unavailable", errorCode: 402, modelLock_auto: pastIso() };
   assert.deepEqual(pick([only]).map((c) => c.id), ["srb"]);
 });
 
 test("a healthy account still wins over stale ones", () => {
-  const conns = [{ id: "a", testStatus: "unavailable" }, { id: "b", testStatus: "active" }];
+  const conns = [{ id: "a", testStatus: "unavailable", errorCode: 402 }, { id: "b", testStatus: "active" }];
   assert.deepEqual(pick(conns).map((c) => c.id), ["b"]);
 });

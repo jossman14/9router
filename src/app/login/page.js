@@ -20,7 +20,7 @@ export default function LoginPage() {
   const [samlLoginLabel, setSamlLoginLabel] = useState("Sign in with SAML SSO");
   const [mustChange, setMustChange] = useState(false);
   const [newPassword, setNewPassword] = useState("");
-  const [appName, setAppName] = useState("SantaiNetwork");
+  const [appName, setAppName] = useState("Jossman");
 
   // Countdown for rate-limit
   useEffect(() => {
@@ -157,7 +157,7 @@ export default function LoginPage() {
     <div className="min-h-dvh flex items-center justify-center bg-bg lg-stage lg-app-shell p-4 relative overflow-hidden">
       <div className="relative z-10 w-full max-w-md">
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-primary mb-2">{appName || "SantaiNetwork"}</h1>
+          <h1 className="text-3xl font-bold text-primary mb-2">{appName || "Jossman"}</h1>
           <p className="text-[11px] text-text-subtle mb-1">AI Gateway Infrastructure</p>
           <p className="text-text-muted">
             {samlAvailable
