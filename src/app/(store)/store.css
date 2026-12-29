@@ -28,6 +28,7 @@
   word-spacing: .08em; /* this face sets its spaces narrow */
 }
 .store :is(button, input, select, textarea) { word-spacing: inherit; }
+.store :is(pre, code, .font-mono) { word-spacing: normal; }
 .dark .store {
   --color-primary-hover: #ffd940;
   --color-brand-500: #f3f3ef;

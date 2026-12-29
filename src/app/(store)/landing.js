@@ -152,7 +152,7 @@ function Makers({ prices, onPick }) {
   );
 }
 
-const cell = "px-3 py-4 text-right tabular-nums";
+const cell = "px-2 py-4 sm:px-3 text-right tabular-nums";
 /** Every package on one table, with what it comes to for a dear, a middling and a cheap model. */
 function Pricing({ packages, prices, topupOpen, min }) {
   const terms = new Set(packages.map((p) => packageTerms(p))); // said once when it is the same for all
@@ -181,7 +181,7 @@ function Pricing({ packages, prices, topupOpen, min }) {
               {packages.map((p) => (
                 <tr key={p.id} className="border-b border-border-subtle last:border-0 hover:bg-surface-2">
                   <th scope="row" className="px-4 py-4 font-normal sm:px-6">
-                    <span className="block text-text-muted">{p.name}</span><span className="block"><span className="readout text-xl sm:text-2xl">{p.kind === "text" ? tok(p.tokenQuota) : amount(p.kind, p.tokenQuota)}</span>{p.kind === "text" && <span className="text-xs text-text-muted max-sm:block"> token paket</span>}</span>
+                    <span className="block text-text-muted">{p.name}</span><span className="block whitespace-nowrap"><span className="readout text-xl sm:text-2xl">{p.kind === "text" ? tok(p.tokenQuota) : amount(p.kind, p.tokenQuota)}</span>{p.kind === "text" && <span className="text-xs text-text-muted max-sm:block"> token paket</span>}</span>
                     {p.kind === "text" && <Meter left={p.tokenQuota} total={biggest} label={`Ukuran dibanding paket terbesar, ${p.name}`} className="mt-2 max-w-48" thin />}
                     {terms.size > 1 && <span className="mt-1 block text-xs text-text-muted">{packageTerms(p)}</span>}
                   </th>

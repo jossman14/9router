@@ -61,8 +61,9 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
   const starts = find(` ${term}`);
   const match = starts.length ? starts : find(term);
   const kinds = kindsOf(prices);
-  // A search that only finds another kind moves there instead of showing nothing.
-  const kind = [picked, ...kinds].find((k) => match.some((p) => p.kind === k)) || (kinds.includes(picked) ? picked : kinds[0]);
+  // A search that only finds other kinds moves to the one with the most results.
+  const hits = (k) => match.filter((p) => p.kind === k).length;
+  const kind = [picked, ...[...kinds].sort((a, b) => hits(b) - hits(a))].find(hits) || (kinds.includes(picked) ? picked : kinds[0]);
   const list = brands(prices.filter((p) => p.kind === kind));
   const brand = list.some(([name]) => name === brandPick) ? brandPick : "";
   const found = match.filter((p) => p.kind === kind && (!brand || brandOf(p) === brand));
@@ -80,7 +81,7 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
         <>
           {kinds.length > 1 && (
             <div role="group" aria-label="Jenis model" className="seg line mt-6 flex overflow-x-auto border-b border-border">
-              {kinds.map((k) => [k, match.filter((p) => p.kind === k).length]).filter(([k, n]) => n || k === kind).map(([k, n]) => (
+              {kinds.map((k) => [k, hits(k)]).filter(([k, n]) => n || k === kind).map(([k, n]) => (
                 <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setBrand(""); }} className="flex h-11 shrink-0 items-center gap-1.5 px-4 text-sm font-medium text-text-muted hover:text-text-main">{KIND[k]} <span className="tabular-nums">{n}</span></button>
               ))}
             </div>
