@@ -121,6 +121,8 @@ async function doHandleEmbeddingsInner(request, body, apiKey, modelStr, settings
   const keyAccess = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccessResolved(keyAccess, modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
+  // A resold name is routed in chat only; here it would resolve to some other account.
+  if (keyAccess?.store && keyAccess.upstream !== modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Model ini tidak mendukung embeddings.");
   if (!keyAccess?.store) return sendEmbeddings({ body, apiKey, modelStr, url, provider, model, keyAccess });
 
   const hold = await holdRequest(keyAccess, body, url.pathname, estimateEmbeddingUsage(body.input).prompt_tokens);

@@ -6,6 +6,7 @@ import { MICRO, postLedger } from "./billing.js";
 import { createInvoice, gatewayOn, invoiceByOrder } from "./gateway.js";
 import { getStoreConfig, manualPay, StoreError } from "./config.js";
 import { paidFromBalance, usableModels } from "./catalog.js";
+import { getStock } from "./stock.js";
 
 const ORDER_TTL_MS = 24 * 3600_000;
 const GATEWAY_GRACE_MS = 10 * 60_000; // a payment made in the last seconds still needs time to arrive
@@ -66,6 +67,7 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
   }
   const db = await getAdapter();
   const discount = await loyaltyDiscount(userId);
+  const stock = kind === "package" ? await getStock() : null;
   const id = crypto.randomUUID();
   const at = nowIso();
 
@@ -77,9 +79,12 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
     if (kind === "package") {
       pkg = db.get(`SELECT * FROM packages WHERE id = ? AND isActive = 1 AND priceIdr > 0`, [String(packageId || "")]);
       if (!pkg) throw new StoreError("Paket tidak ditemukan", 404);
-      if (!usableModels(db.all(`SELECT * FROM storePrices WHERE isActive = 1`), rowToPackage(pkg)).length) throw new StoreError(NO_MODELS, 409);
+      const usable = usableModels(db.all(`SELECT * FROM storePrices WHERE isActive = 1`), rowToPackage(pkg));
+      if (!usable.length) throw new StoreError(NO_MODELS, 409);
       count = Number(qty);
       if (!Number.isInteger(count) || count < 1 || count > MAX_QTY) throw new StoreError(`Jumlah harus 1–${MAX_QTY}`);
+      const fromStock = (pkg.kind || "text") === "text" && usable.some((p) => stock.models.includes(p.upstream));
+      if (fromStock && stock.tokens !== null && pkg.tokenQuota * count > stock.tokens) throw new StoreError("Persediaan token tidak cukup untuk paket ini. Pilih jumlah lebih kecil, atau isi saldo.", 409);
       base = Math.round((pkg.priceIdr * count * (100 - discount)) / 100);
     } else {
       if (!db.all(`SELECT * FROM storePrices WHERE isActive = 1`).some(paidFromBalance)) throw new StoreError(NO_MODELS, 409);

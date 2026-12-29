@@ -32,7 +32,7 @@ const PROVIDERS = {
       const rate = num(json.fx?.usd_idr);
       if (rate < 5000) throw new Error("no exchange rate");
       return json.models.filter((m) => m.capabilities?.includes("chat")).map((m) => (
-        { id: m.id, label: m.name, input: worst([m.pricing], ["input", "cache_write"]) * rate, output: num(m.pricing?.output) * rate, min: num(json.min_charge_usd) * rate }));
+        { id: m.id, label: m.name, input: worst([m.pricing, m.list_pricing], ["input", "cache_write"]) * rate, output: worst([m.pricing, m.list_pricing], ["output"]) * rate, min: num(json.min_charge_usd) * rate }));
     },
   },
 };
@@ -101,6 +101,7 @@ async function loadProvider(name, nodes, before) {
     const res = await fetch(p.url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const offers = p.parse(await res.json()).map((o) => ({ ...o, upstream: `${node.prefix}/${o.id}` }));
+    if (!offers.length) throw new Error("empty catalogue"); // a changed format must not take everything off sale
     // Checked on the first run and while empty; a paid check every hour would add up.
     const ok = before?.status === "ok" || await hasCredit(node, offers);
     return { name, prefix: node.prefix, status: ok ? "ok" : "empty", offers: ok ? offers : [] };
@@ -117,7 +118,7 @@ async function sync() {
   const loaded = await Promise.all(names.map((n) => loadProvider(n, nodes, before.providers[n])));
   const rate = await usdIdr(before);
   const stock = config.sellOwn ? await getStock() : null;
-  const own = stock && stock.tokens !== 0 ? stock.models : [];
+  const own = stock?.models || []; // also when sold out: customers with a package still use them; createOrder stops new sales
   const rows = buildRows(loaded.flatMap((l) => l.offers), own, config.markupPct, stock?.usdPerM ? stock.usdPerM * rate : 0);
 
   const at = new Date().toISOString();
@@ -176,6 +177,7 @@ export async function syncPricesIfDue() {
 /** A provider that refuses a customer's request for lack of credit is not sold through until it is topped up. */
 export async function noteRefusal(upstream, text) {
   if (!NO_CREDIT.test(text)) return;
+  await job.running; // it would write back the state it started with
   const db = await getAdapter();
   const state = await readState(db);
   const name = Object.keys(state.providers).find((n) => state.providers[n].prefix && upstream?.startsWith(`${state.providers[n].prefix}/`));

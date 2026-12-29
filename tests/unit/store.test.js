@@ -64,6 +64,16 @@ describe("reseller", () => {
     expect(buildRows([offer("ds-4-1", "a", 1000, 2000, 185)], ["own/ds-4.1", "own/lain"], 25, 0))
       .toMatchObject([{ model: "ds-4-1", upstream: "own/ds-4.1", inputIdr: 1250, minIdr: 0, balanceOnly: 0 }, { model: "lain", inputIdr: 0, balanceOnly: 0 }]);
   });
+  it("does not count the seller's own free package as sold, and stops selling what is not there", async () => {
+    const stock = await import("@/lib/store/stock.js");
+    expect(stock.estimate({ included: { balance_usd: 30, allowance_usd: 60 } }, { totals: { input_tokens: 9e5, output_tokens: 1e5, usage_usd: 0.2 } }))
+      .toMatchObject({ tokens: 150e6, share: 0.5 });
+    const free = await reports.savePackage({ name: "Internal", priceIdr: 0, tokenQuota: 1e11, durationDays: 30 });
+    for (const [id, pkg, quota] of [["a", free, 1e11], ["b", pkgId, 1000]]) {
+      db.run(`INSERT INTO subscriptions(id, userId, packageId, packageName, tokenQuota, kind, allowedModels, status, startedAt, expiresAt, createdAt, updatedAt) VALUES(?, ?, ?, 'p', ?, 'text', '[]', 'active', 'x', '2999-01-01', 'x', 'x')`, [id, user.id, pkg, quota]);
+    }
+    expect(stock.owedTokens(db)).toBe(1000);
+  });
   it("never lets a general package pay for a resold model, and charges the minimum from the balance", async () => {
     db.run(`UPDATE storePrices SET balanceOnly = 1, minIdr = 200 WHERE model = 'smart'`);
     const order = await orders.createOrder(user.id, { kind: "topup", amountIdr: 10000 });

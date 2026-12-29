@@ -44,6 +44,10 @@ async function load() {
   }
 }
 
+/** Tokens still to be delivered to customers who bought a package. */
+export const owedTokens = (db) => Number(db.get(`SELECT COALESCE(SUM(MAX(tokenQuota - tokensUsed, 0)), 0) AS n FROM subscriptions WHERE status = 'active' AND kind = 'text' AND expiresAt > ?
+    AND COALESCE(packageId, '') NOT IN (SELECT id FROM packages WHERE priceIdr = 0)`, [new Date().toISOString()]).n) || 0;
+
 /** Cached; an old answer is served while a new one loads, so pages never wait for it twice. */
 export async function getStock() {
   if (Date.now() - cache.at > TTL_MS && !loading) {
@@ -51,8 +55,7 @@ export async function getStock() {
   }
   if (!cache.value) await loading;
   const { models = [], tokens = null, usdPerM = null, share = null } = cache.value || {};
-  // Tokens already sold in running packages are not for sale again.
-  const db = await getAdapter();
-  const owed = Number(db.get(`SELECT COALESCE(SUM(MAX(tokenQuota - tokensUsed, 0)), 0) AS n FROM subscriptions WHERE status = 'active' AND kind = 'text' AND expiresAt > ?`, [new Date().toISOString()]).n) || 0;
+  // Tokens already sold are not for sale again. Free packages (the seller's own) are not a sale.
+  const owed = owedTokens(await getAdapter());
   return { models, usdPerM, share, tokens: tokens === null ? null : Math.max(0, tokens - owed) };
 }

@@ -83,14 +83,16 @@ const publicRoutes = {
   "POST login": async ({ request, body }) => {
     const ip = clientIp(request);
     const email = String(body.email || "").trim().toLowerCase().slice(0, 254);
-    const bucket = `store:${ip}|${email}`;
+    const isAdmin = !!email && email === (await getSettings()).adminEmail;
+    const bucket = `store:${ip}|${email}`; // nothing may be awaited between this check and recordFail
     const lock = checkLock(bucket);
     if (lock.locked) throw new StoreError(`Terlalu banyak percobaan. Coba lagi dalam ${lock.retryAfter} detik.`, 429);
     limitPerHour(`login:${ip}`, LOGINS_PER_IP_HOUR);
-    // Someone else's failed guesses must not keep the owner out where they signed in before.
-    if (!knownSignIns.has(`${ip}|${email}`)) limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
+    // Someone else's failed guesses must not keep the owner out where they signed in before,
+    // nor the admin at all: this is their only form, and the address is easy to guess.
+    if (!isAdmin && !knownSignIns.has(`${ip}|${email}`)) limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
     recordFail(bucket); // before the slow hash, so parallel guesses all count
-    if (email && email === (await getSettings()).adminEmail && await signInAdmin(request, email, body.password)) {
+    if (isAdmin && await signInAdmin(request, email, body.password)) {
       recordSuccess(bucket);
       return { admin: true };
     }

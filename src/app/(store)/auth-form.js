@@ -27,7 +27,7 @@ export default function AuthForm({ mode, next, refCode }) {
   const submit = async (e) => {
     e.preventDefault();
     const res = await run(() => api(signup ? "store/register" : "store/login", form));
-    if (res) window.location.assign(res.admin ? "/dashboard" : safeNext(next));
+    if (res) window.location.assign(res.admin ? "/dashboard" : safeNext(next.startsWith("/dashboard") ? "" : next));
   };
 
   return (
