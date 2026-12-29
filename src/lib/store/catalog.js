@@ -5,7 +5,7 @@ const CASED = { gpt: "GPT", oss: "OSS", glm: "GLM", hy4: "HY4", deepseek: "DeepS
 /** The name to show: the seller's label, or the id made readable ("glm-5-4" → "GLM 5.4"). */
 export const modelName = ({ label, model }) => (label && label !== model ? label
   : model.split("/").pop().replace(/(\d)-(\d)(?=-|$)/g, "$1.$2").split("-").filter(Boolean)
-    .map((w) => CASED[w] || (/^[a-z]?\d/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(" "));
+    .map((w) => CASED[w] || (/^[a-np-z]?[\d.]+[bk]?$/.test(w) ? w.toUpperCase() : /^o?\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1))).join(" "));
 
 /**
  * Does a package pay for this model? One without a model list covers the seller's own

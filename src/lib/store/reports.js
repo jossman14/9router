@@ -125,7 +125,11 @@ export async function customerUsage(userId, days) {
       b.costMicro += r.costMicro;
     }
   }
+  // Added up by the database: the rows above stop at the limit.
+  const totals = db.get(`SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens, COALESCE(SUM(packageTokens), 0) AS packageTokens, COALESCE(SUM(costMicro), 0) AS costMicro
+    FROM storeUsage WHERE userId = ? AND createdAt >= ?`, [userId, from]);
   return {
+    totals,
     days: Object.values(byDay).sort((a, b) => a.key.localeCompare(b.key)),
     models: Object.values(byModel).sort((a, b) => b.tokens - a.tokens),
     recent: rows.slice(0, 50),

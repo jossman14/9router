@@ -153,9 +153,8 @@ export function Studio({ reloadMe }) {
 
 const whole = (n) => n.toLocaleString("id-ID");
 /** The chosen period added up. */
-function Totals({ models }) {
-  const sum = (key) => models.reduce((n, m) => n + (m[key] || 0), 0);
-  const rows = [["Permintaan", sum("requests"), whole], ["Token terpakai", sum("tokens"), tok], ["Token paket terpotong", sum("packageTokens"), tok], ["Saldo terpotong", sum("costMicro"), rpMicro]];
+function Totals({ totals }) {
+  const rows = [["Permintaan", totals.requests, whole], ["Token terpakai", totals.tokens, tok], ["Token paket terpotong", totals.packageTokens, tok], ["Saldo terpotong", totals.costMicro, rpMicro]];
   return (
     <dl className="ink grid grid-cols-2 gap-x-6 gap-y-6 rounded-2xl p-6 sm:p-8 xl:grid-cols-4">
       {rows.map(([label, value, format]) => <div key={label}><dt className="text-sm text-text-muted">{label}</dt><dd className="readout mt-1 text-2xl text-primary sm:text-3xl"><Count value={value} format={format} from={0} /></dd></div>)}
@@ -172,7 +171,7 @@ export function Usage() {
       {!data ? (error ? <LoadError error={error} reload={reload} /> : <Loading what="pemakaian" />)
         : !data.recent.length ? <p className="text-text-muted">Belum ada pemakaian di rentang ini.</p> : (
           <>
-            <Totals models={data.models} />
+            <Totals totals={data.totals} />
             <section>
               <h2 className="text-xl">Token per hari</h2>
               <Bars days={lastDays(data.days, days)} className="mt-4" />

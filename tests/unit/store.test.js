@@ -1155,7 +1155,7 @@ describe("package tokens per model", () => {
 
   it("shows a readable name for a model without a label", async () => {
     const { modelName } = await import("@/lib/store/catalog.js");
-    const names = { "glm-5-4": "GLM 5.4", "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash 1017", "deepseek-v4-pro-0813": "DeepSeek V4 Pro 0813", "gpt-oss-20b": "GPT OSS 20B", "kimi-k2-7-code": "Kimi K2.7 Code", "occ/beam": "Beam" };
+    const names = { "glm-5-4": "GLM 5.4", "deepseek-v4-1-flash-1017": "DeepSeek V4.1 Flash 1017", "deepseek-v4-pro-0813": "DeepSeek V4 Pro 0813", "gpt-oss-20b": "GPT OSS 20B", "kimi-k2-7-code": "Kimi K2.7 Code", "occ/beam": "Beam", "gpt-4o-mini": "GPT 4o Mini", "o3-pro": "o3 Pro" };
     for (const [model, name] of Object.entries(names)) expect(modelName({ model, label: model.includes("glm") ? model : "" })).toBe(name);
     expect(modelName({ model: "x-1", label: "Pilihan toko" })).toBe("Pilihan toko");
   });

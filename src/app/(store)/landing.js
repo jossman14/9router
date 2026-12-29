@@ -22,11 +22,11 @@ const lean = (e) => {
 };
 
 export default function Landing({ packages, prices, topupOpen, user, config, origin, stock }) {
-  const [brand, setBrand] = useState("");
+  const [brand, setBrand] = useState({ name: "", n: 0 }); // `n` makes a second click on the same maker count
   const onSale = packages.filter((p) => p.usable && p.maxQty > 0);
   const canBuy = config.open && config.canPay && (topupOpen || onSale.length > 0);
   const sold = kindsOf(prices).map((k) => KIND[k].toLowerCase());
-  const textPackages = onSale.filter((p) => p.kind === "text");
+  const textPackages = onSale.filter((p) => p.kind === "text" && usableModels(prices, p).some((m) => !m.isFree));
   return (
     <div className="landing">
       <StoreHeader name={config.storeName} user={user} links={LINKS.filter(([id]) => (id !== "#hitung" || textPackages.length) && (id !== "#harga" || canBuy))} onYellow />
@@ -47,7 +47,7 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
             <div className="tilt"><Art name="hero" size={640} eager className="plug-in mx-auto w-[min(80%,24rem)] lg:w-full lg:scale-110" /></div>
           </div>
         </section>
-        <div className={`${wrap} relative z-10 -mt-24 sm:-mt-32`}><Estimate packages={textPackages} prices={prices} stock={stock} /></div>
+        <div className={`${wrap} relative z-10 -mt-24 sm:-mt-32`}><Estimate packages={textPackages} prices={prices} stock={stock} canBuy={canBuy} /></div>
 
         <div className={`${wrap} flex flex-col gap-3 empty:hidden [&>*]:mt-6`}>
           {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
@@ -55,8 +55,8 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
         </div>
 
         {canBuy && <Pricing packages={onSale} topupOpen={topupOpen} min={config.minTopupIdr} />}
-        <Brands prices={prices} stock={stock} onPick={setBrand} />
-        <Catalog key={brand} startBrand={brand} prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} pt-20`} />
+        <Brands prices={prices} stock={stock} onPick={(name) => setBrand((b) => ({ name, n: b.n + 1 }))} />
+        <Catalog key={brand.n} startBrand={brand.name} prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} pt-20`} />
         <Start origin={origin} model={example(prices.filter((p) => p.kind === "text" && packable(p)))?.model || prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} autoPay={config.autoPay} href={canBuy && user ? "/beli" : user ? "/akun" : "/daftar"} user={user} />
         <Questions autoPay={config.autoPay} />
       </main>
@@ -72,7 +72,7 @@ const SHORT_LIST = 6;
 const example = (models) => { const known = flagships(models); return known[1] || known[0] || models[0]; };
 
 /** Try it: how many tokens of which model a package comes to. */
-function Estimate({ packages, prices, stock }) {
+function Estimate({ packages, prices, stock, canBuy }) {
   const [pkgId, setPkg] = useState(packages[0]?.id);
   const pkg = packages.find((p) => p.id === pkgId) || packages[0];
   const models = pkg ? usableModels(prices, pkg).filter((m) => !m.isFree) : [];
@@ -96,13 +96,13 @@ function Estimate({ packages, prices, stock }) {
           <h2 className="label text-base text-text-muted">{rp(pkg.priceIdr)} dapat kira-kira</h2>
           <p aria-live="polite" className="mt-2"><span className="readout block whitespace-nowrap text-[clamp(3.25rem,9.5vw,7rem)] leading-none text-primary"><Count value={modelTokens(model, pkg.tokenQuota)} /></span><span className="wide mt-2 block text-2xl sm:text-3xl">token {modelName(model)}</span></p>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-text-muted">Memotong {input} token paket per token input dan {output} per token output. Perkiraan dengan 3 token input per 1 token output.</p>
-          <div className="mt-auto pt-8"><Link href={`/beli?paket=${pkg.id}`} className="inline-flex h-12 items-center rounded-xl bg-primary px-7 font-semibold text-on-primary hover:bg-primary-hover">Beli paket {pkg.name}</Link></div>
+          {canBuy && <div className="mt-auto pt-8"><Link href={`/beli?paket=${pkg.id}`} className="inline-flex h-12 items-center rounded-xl bg-primary px-7 font-semibold text-on-primary hover:bg-primary-hover">Beli paket {pkg.name}</Link></div>}
         </div>
         <div className="flex min-w-0 flex-col gap-7" style={gold}>
           <div>
             <p id="h-paket" className="font-semibold">Ukuran paket</p>
             <div role="group" aria-labelledby="h-paket" className="seg mt-3 flex flex-wrap gap-1 rounded-xl bg-surface p-1">
-              {packages.map((p) => <button key={p.id} type="button" aria-pressed={p.id === pkg.id} onClick={() => setPkg(p.id)} className={`${chip} flex-1 basis-[30%]`}>{tok(p.tokenQuota)}</button>)}
+              {packages.map((p) => <button key={p.id} type="button" aria-pressed={p.id === pkg.id} onClick={() => setPkg(p.id)} className={`${chip} flex-1 basis-[30%]`}>{tok(p.tokenQuota)}{packages.some((x) => x !== p && x.tokenQuota === p.tokenQuota) && ` (${p.name})`}</button>)}
             </div>
           </div>
           <div>
