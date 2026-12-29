@@ -17,7 +17,8 @@ export default function Account({ tab }) {
   const current = TABS.find((t) => t.id === tab);
   // On a phone the menu scrolls sideways; bring the open page into view.
   const active = useRef(null);
-  useEffect(() => active.current?.scrollIntoView({ block: "nearest", inline: "center" }), []);
+  // Braces matter: newer Chrome returns a promise here, and React would call it as the cleanup and crash on leaving.
+  useEffect(() => { active.current?.scrollIntoView({ block: "nearest", inline: "center" }); }, []);
   const logout = async () => { await api("store/logout", {}); window.location.assign("/beli"); };
 
   return (
