@@ -24,7 +24,7 @@ export function activeSubs(db, userId, now = new Date().toISOString()) {
     `SELECT * FROM subscriptions WHERE userId = ? AND status = 'active' AND tokensUsed < tokenQuota
        AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY COALESCE(expiresAt, '9999') ASC, createdAt ASC`,
     [userId, now]
-    ).map((s) => {
+  ).map((s) => {
     const start = Date.parse(s.startedAt);
     const week = Math.max(0, Math.floor((Date.parse(now) - start) / WEEK_MS));
     const weekUsed = s.weekIndex === week ? s.weekUsed : 0;
@@ -80,8 +80,8 @@ export async function getStoreAllowance(userId) {
       // An unpriced model is only usable through a package.
       if (kind === "text" ? Number(user.balanceMicro) > 0 && price.inputIdr + price.outputIdr > 0
         : price.unitIdr > 0 && Number(user.balanceMicro) >= price.unitIdr * MICRO) return { ok: true };
-      if (subs.length) {
-        const next = subs.map((s) => s.weekResetsAt).sort()[0];
+      const next = subs.filter((s) => !s.expiresAt || s.weekResetsAt < s.expiresAt).map((s) => s.weekResetsAt).sort()[0];
+      if (next) {
         return deny(429, "weekly_limit", `Kuota minggu ini sudah habis. Terisi lagi ${wib(next)}, atau isi saldo untuk lanjut sekarang.`);
       }
       return deny(402, "insufficient_balance", "Token paket atau saldo tidak cukup. Isi ulang di halaman /beli.");
@@ -177,6 +177,12 @@ export async function saveVideoJob({ id, userId, usageId, provider, connectionId
 export async function getVideoJob(userId, id) {
   const db = await getAdapter();
   return db.get(`SELECT * FROM storeJobs WHERE id = ? AND userId = ?`, [String(id), userId]) || null;
+}
+
+/** First final status wins: a job that delivered a video cannot be refunded when it later expires upstream. */
+export async function settleVideoJob(job, failed) {
+  const db = await getAdapter();
+  if (db.run(`UPDATE storeJobs SET settled = 1 WHERE id = ? AND settled = 0`, [job.id]).changes === 1 && failed) await refundMedia(job.usageId);
 }
 
 /** The only way a balance changes outside metered usage. Throws on a repeated (kind, refId). */

@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,13 @@ import path from "node:path";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "store-test-"));
 process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = "store-test-secret";
+
+// Real bcrypt, cheapest cost: these tests hash a password for every customer they create.
+vi.mock("bcryptjs", async (load) => {
+  const { default: real } = await load();
+  return { default: { ...real, hash: (v) => real.hash(v, 4), hashSync: (v) => real.hashSync(v, 4), compare: real.compare } };
+});
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let db, accounts, orders, reports, billing, config, keyAccess, usage, dash, dbIndex;
 const M = 1_000_000;
@@ -30,7 +38,7 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 let user, key, pkgId, n = 0;
 beforeEach(async () => {
-  for (const t of ["users", "apiKeys", "packages", "subscriptions", "orders", "storeLedger", "storePrices", "storeUsage", "storeCodes", "usageHistory"]) db.run(`DELETE FROM ${t}`);
+  for (const t of ["users", "apiKeys", "packages", "subscriptions", "orders", "storeLedger", "storePrices", "storeUsage", "storeCodes", "storeJobs", "usageHistory"]) db.run(`DELETE FROM ${t}`);
   db.run(`DELETE FROM kv WHERE scope = 'store'`);
   await config.setStoreConfig({ payInstructions: "BCA 123" });
   user = await accounts.registerUser({ email: `u${++n}@example.com`, password: "rahasia-123" });
@@ -66,7 +74,7 @@ describe("gate", () => {
 
   it("refuses endpoints and header placements that are not metered", async () => {
     await reports.adjustBalance(user.id, 1000);
-    for (const p of ["/v1/images/generations", "/v1/audio/speech", "/v1/search", "/v1/web/fetch", "/v1beta/models", "/v1beta/models/smart:generateContent", "/v1/systemone"]) expect(await gate("smart", p)).toBe(403);
+    for (const p of ["/v1/images/edits", "/v1/audio/speech", "/v1/search", "/v1/web/fetch", "/v1beta/models", "/v1beta/models/smart:generateContent", "/v1/systemone"]) expect(await gate("smart", p)).toBe(403);
     expect(await gate("smart", "/v1/chat/completions", { "x-goog-api-key": key })).toBe(401);
     expect(await gate("smart", `/v1/chat/completions?key=${key}`, {})).toBe(401);
     expect(await gate("smart", "/v1/messages", { "x-api-key": key })).toBe("smart");
@@ -263,5 +271,215 @@ describe("abuse", () => {
     const codes = await Promise.all(Array.from({ length: 10 }, () => login(user.email)));
     expect(codes.filter((c) => c === 401)).toHaveLength(5);
     expect(codes.filter((c) => c === 429)).toHaveLength(5);
+  });
+});
+
+describe("payment gateway", () => {
+  const sign = (raw, t = Math.floor(Date.now() / 1000)) => `t=${t},v1=${crypto.createHmac("sha256", "hook").update(`${t}.${raw}`).digest("hex")}`;
+  let gateway, invoice;
+  beforeEach(async () => {
+    gateway = await import("@/lib/store/gateway.js");
+    Object.assign(process.env, { BAYAR_API_KEY: "k", BAYAR_WEBHOOK_SECRET: "hook", BASE_URL: "https://shop.test" });
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      if (init.method === "POST") {
+        const b = JSON.parse(init.body);
+        invoice = { id: "inv-1", order_id: b.order_id, status: "PENDING", base_amount: b.amount, payable_amount: b.amount - 7, qris_payload: "000201", expires_at: new Date(Date.now() + 900_000).toISOString() };
+      }
+      return new Response(JSON.stringify({ data: { invoice } }), { status: invoice ? 200 : 404 });
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const k of ["BAYAR_API_KEY", "BAYAR_WEBHOOK_SECRET", "BASE_URL"]) delete process.env[k];
+  });
+
+  it("credits what was paid, once, and only after the gateway says PAID", async () => {
+    const o = await orders.createOrder(user.id, { kind: "topup", amountIdr: 20000 });
+    expect(o).toMatchObject({ status: "pending", gatewayId: "inv-1", payAmount: 19993 });
+    await orders.settleFromGateway(o.id);
+    expect(await balance()).toBe(0);
+    invoice.status = "PAID";
+    await Promise.all([orders.settleFromGateway(o.id), orders.settleFromGateway(o.id), orders.checkOrder(user.id, o.id)]);
+    expect(await balance()).toBe(19993 * M);
+  });
+
+  it("ignores a paid invoice whose amount or id does not match", async () => {
+    const o = await orders.createOrder(user.id, { kind: "topup", amountIdr: 20000 });
+    const good = { ...invoice, status: "PAID" };
+    for (const bad of [{ base_amount: 1 }, { payable_amount: 1 }, { id: "inv-2" }]) {
+      invoice = { ...good, ...bad };
+      await orders.settleFromGateway(o.id);
+    }
+    expect((await orders.getOrder(o.id)).status).toBe("pending");
+  });
+
+  it("still delivers when the money arrives after a cancel or an expiry", async () => {
+    const o = await orders.createOrder(user.id, { kind: "package", packageId: pkgId });
+    await orders.cancelOrder(o.id, user.id);
+    invoice.status = "PAID";
+    await orders.settleFromGateway(o.id);
+    expect((await reports.customerSubs(user.id)).length).toBe(1);
+  });
+
+  it("leaves no payable order when the gateway is down", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); }));
+    await expect(orders.createOrder(user.id, { kind: "topup", amountIdr: 20000 })).rejects.toMatchObject({ status: 503 });
+    expect(await orders.listOrders({ userId: user.id, status: "pending" })).toEqual([]);
+  });
+
+  it("accepts only fresh, correctly signed callbacks", () => {
+    expect(gateway.validSignature("{}", sign("{}"))).toBe(true);
+    expect(gateway.validSignature("{ }", sign("{}"))).toBe(false);
+    expect(gateway.validSignature("{}", sign("{}", Math.floor(Date.now() / 1000) - 301))).toBe(false);
+    for (const h of [null, "", "t=1", "t=abc,v1=00", `t=${Math.floor(Date.now() / 1000)},v1=`]) expect(gateway.validSignature("{}", h)).toBe(false);
+  });
+});
+
+describe("email links", () => {
+  const mails = [];
+  const token = () => mails.at(-1).url.split("#token=")[1];
+  beforeEach(async () => {
+    mails.length = 0;
+    Object.assign(process.env, { SMTP_HOST: "x", SMTP_USER: "x", SMTP_PASS: "x", BASE_URL: "https://shop.test" });
+    const nodemailer = (await import("nodemailer")).default;
+    vi.spyOn(nodemailer, "createTransport").mockReturnValue({ sendMail: async (m) => { mails.push({ ...m, url: m.text.match(/https:\S+/)[0] }); } });
+  });
+  afterEach(() => { for (const k of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "BASE_URL"]) delete process.env[k]; });
+
+  it("verifies once and only then grants the welcome package", async () => {
+    await config.setStoreConfig({ signupPackageId: pkgId });
+    const u = await accounts.registerUser({ email: "baru@example.com", password: "rahasia-123" });
+    expect(u.mustVerify).toBe(true);
+    expect(await reports.customerSubs(u.id)).toEqual([]);
+    await accounts.sendVerification(u);
+    await accounts.verifyEmail(token());
+    await accounts.verifyEmail(token());
+    expect((await accounts.getUser(u.id)).mustVerify).toBe(false);
+    expect((await reports.customerSubs(u.id)).length).toBe(1);
+  });
+
+  it("resets a password once, ends sessions, and says nothing about unknown addresses", async () => {
+    await accounts.sendReset("tidak-ada@example.com");
+    expect(mails).toEqual([]);
+    const session = await accounts.createSession(user.id);
+    await accounts.sendReset(user.email);
+    const t = token();
+    expect(await accounts.readSession(t)).toBeNull();
+    await expect(accounts.verifyEmail(t)).rejects.toMatchObject({ status: 410 });
+    await expect(accounts.resetPassword(session, "sandi-baru-1")).rejects.toMatchObject({ status: 410 });
+    const both = await Promise.allSettled([accounts.resetPassword(t, "sandi-baru-1"), accounts.resetPassword(t, "sandi-baru-2")]);
+    expect(both.filter((r) => r.status === "fulfilled").length).toBe(1);
+    expect(await accounts.readSession(session)).toBeNull();
+    await expect(accounts.resetPassword(t, "sandi-baru-3")).rejects.toMatchObject({ status: 410 });
+  });
+
+  it("refuses an address that would add recipients", async () => {
+    for (const email of ["a,b@example.com", "a<b@example.com>", "a@example.com,b@example.com"]) {
+      await expect(accounts.registerUser({ email, password: "rahasia-123" })).rejects.toMatchObject({ status: 400 });
+    }
+  });
+});
+
+describe("weekly quota", () => {
+  const sub = () => db.get(`SELECT * FROM subscriptions WHERE userId = ?`, [user.id]);
+  it("stops at the week's share, falls back to balance, and refills", async () => {
+    const id = await reports.savePackage({ name: "Mingguan", priceIdr: 1, tokenQuota: 1000, weeklyQuota: 100, durationDays: 30 });
+    await reports.adjustBalance(user.id, 1);
+    await orders.createOrder(user.id, { kind: "package", packageId: id, method: "balance" });
+    await use(key, "smart", 100, 0);
+    expect(await gate("smart")).toBe(429);
+    await reports.adjustBalance(user.id, 10);
+    expect(await gate("smart")).toBe("smart");
+    await use(key, "smart", 50, 0);
+    expect(await balance()).toBe(10 * M - 50 * 1000);
+    expect(sub().tokensUsed).toBe(100);
+    db.run(`UPDATE subscriptions SET startedAt = ? WHERE userId = ?`, [new Date(Date.now() - 8 * 86_400_000).toISOString(), user.id]);
+    await use(key, "smart", 60, 0);
+    expect(sub()).toMatchObject({ tokensUsed: 160, weekUsed: 60, weekIndex: 1 });
+  });
+  it("refuses a weekly share larger than the package", async () => {
+    await expect(reports.savePackage({ name: "x", priceIdr: 1, tokenQuota: 10, weeklyQuota: 11, durationDays: 30 })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("images and videos", () => {
+  let media, ctx;
+  const ok = (body = { data: [] }, headers) => async () => new Response(JSON.stringify(body), { headers });
+  const access = async (pathname, model) => {
+    ctx = await keyAccess.getKeyAccessContext(req(pathname, bearer(key)));
+    const res = await keyAccess.enforceKeyAccess(ctx, model);
+    return res?.status ?? "open";
+  };
+  beforeEach(async () => {
+    media = await import("../../src/sse/services/storeMedia.js");
+    await reports.savePrice({ model: "gambar", kind: "image", unitIdr: 500 });
+    await reports.savePrice({ model: "film", kind: "video", unitIdr: 5000, maxSeconds: 5 });
+  });
+
+  it("keeps each model on its own endpoint", async () => {
+    await reports.adjustBalance(user.id, 10000);
+    expect(await access("/v1/images/generations", "gambar")).toBe("open");
+    expect(await access("/v1/videos/generations", "film")).toBe("open");
+    expect(await access("/v1/chat/completions", "gambar")).toBe(400);
+    expect(await access("/v1/images/generations", "smart")).toBe(400);
+    for (const p of ["/v1/videos/edits", "/v1/videos/extensions", "/v1/images/edits"]) expect(await access(p, "film")).toBe(403);
+  });
+
+  it("does not let a text package pay for images", async () => {
+    await reports.adjustBalance(user.id, 10000);
+    await orders.createOrder(user.id, { kind: "package", packageId: pkgId, method: "balance" });
+    expect(await access("/v1/images/generations", "gambar")).toBe(402);
+  });
+
+  it("charges one unit, gives it back on failure, and never sells the last one twice", async () => {
+    await reports.adjustBalance(user.id, 500);
+    await access("/v1/images/generations", "gambar");
+    expect((await media.withReservedUnit(ctx, "image", "gambar", async () => new Response("", { status: 502 }))).status).toBe(502);
+    await expect(media.withReservedUnit(ctx, "image", "gambar", async () => { throw new Error("x"); })).rejects.toThrow("x");
+    expect(await balance()).toBe(500 * M);
+    const both = await Promise.all([1, 2].map(() => media.withReservedUnit(ctx, "image", "gambar", ok())));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 402]);
+    expect(await balance()).toBe(0);
+    await usage.saveRequestUsage({ provider: "x", model: "gambar", apiKey: key, prepaid: true, tokens: { prompt_tokens: 9, completion_tokens: 9 } });
+    expect(db.get(`SELECT COUNT(*) AS n FROM storeUsage`).n).toBe(1);
+  });
+
+  it("uses package units first and returns them", async () => {
+    const id = await reports.savePackage({ name: "Gambar", kind: "image", priceIdr: 1, tokenQuota: 2, weeklyQuota: 1, durationDays: 30 });
+    await reports.adjustBalance(user.id, 1);
+    await orders.createOrder(user.id, { kind: "package", packageId: id, method: "balance" });
+    await access("/v1/images/generations", "gambar");
+    await media.withReservedUnit(ctx, "image", "gambar", async () => new Response("", { status: 500 }));
+    expect(db.get(`SELECT tokensUsed, weekUsed FROM subscriptions WHERE packageId = ?`, [id])).toMatchObject({ tokensUsed: 0, weekUsed: 0 });
+    await media.withReservedUnit(ctx, "image", "gambar", ok());
+    expect(await access("/v1/images/generations", "gambar")).toBe(429);
+  });
+
+  it("forwards only fields that cannot raise the cost", async () => {
+    await access("/v1/videos/generations", "film");
+    const body = (b) => media.storeMediaBody(ctx, "video", { model: "film", prompt: "p", ...b });
+    expect(body({ duration: 6 }).error.status).toBe(400);
+    expect(body({ duration: "5e0x" }).error.status).toBe(400);
+    expect(body({ n: 2 }).error.status).toBe(400);
+    expect(body({ resolution: "4k", image_url: "http://10.0.0.1/" }).body).toEqual({ model: "film", prompt: "p", duration: 5 });
+  });
+
+  it("ties a video job to its buyer and refunds a failure once, never after delivery", async () => {
+    await reports.adjustBalance(user.id, 10000);
+    await access("/v1/videos/generations", "film");
+    ctx.videoProvider = "xai";
+    const res = await media.withReservedUnit(ctx, "video", "film", ok({ request_id: "job1" }, { "x-9router-connection-id": "c1" }));
+    expect(res.headers.get("x-9router-connection-id")).toBeNull();
+    expect(await balance()).toBe(5000 * M);
+    expect(await billing.getVideoJob("orang-lain", "job1")).toBeNull();
+    const job = await billing.getVideoJob(user.id, "job1");
+    expect(job).toMatchObject({ provider: "xai", connectionId: "c1" });
+    for (let i = 0; i < 2; i++) await media.finishVideoPoll(job, await ok({ status: "failed" })());
+    expect(await balance()).toBe(10000 * M);
+    await media.withReservedUnit(ctx, "video", "film", ok({ request_id: "job2" }));
+    const second = await billing.getVideoJob(user.id, "job2");
+    await media.finishVideoPoll(second, await ok({ status: "done", video: { url: "u" } })());
+    await media.finishVideoPoll(second, await ok({ status: "failed" })());
+    expect(await balance()).toBe(5000 * M);
   });
 });

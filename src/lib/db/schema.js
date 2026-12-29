@@ -433,6 +433,7 @@ export const TABLES = {
       usageId: "INTEGER NOT NULL",
       provider: "TEXT NOT NULL",
       connectionId: "TEXT",
+      settled: "INTEGER DEFAULT 0", // final result seen; a refund is no longer possible
       createdAt: "TEXT NOT NULL",
     },
   },

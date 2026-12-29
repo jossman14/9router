@@ -122,9 +122,13 @@ export async function getKeyAccessContext(request) {
   };
 }
 
-// Only metered text endpoints. Anything else (images, audio, video, search, fetch,
-// Gemini-native) records no tokens, so a sold key must not reach it.
-const STORE_PATHS = /\/(chat\/completions|api\/chat|messages|responses|responses\/compact|embeddings|models)\/?$/;
+// What a sold key may reach: text endpoints that record tokens, and the two media endpoints
+// that reserve payment first (storeMedia.js). Nothing else is metered, so nothing else is open.
+const STORE_PATHS = {
+  text: /\/(chat\/completions|api\/chat|messages|responses|responses\/compact|embeddings|models)\/?$/,
+  image: /\/v1\/images\/generations\/?$/,
+  video: /\/v1\/videos\/(?!(edits|extensions)\/?$)[^/]+\/?$/, // create, or poll by job id
+};
 
 /**
  * A key sold to a store customer. The model must be on the price list by its exact
@@ -133,6 +137,7 @@ const STORE_PATHS = /\/(chat\/completions|api\/chat|messages|responses|responses
  */
 async function storeKeyContext(request, record, denied) {
   const { pathname } = new URL(request.url);
+  const kind = Object.keys(STORE_PATHS).find((k) => STORE_PATHS[k].test(pathname));
   const bearer = request.headers.get("Authorization");
   // Handlers meter only the key from these two headers; accepting it anywhere else would be free use.
   const metered = (bearer?.startsWith("Bearer ") ? bearer.slice(7) : request.headers.get("x-api-key")) === record.key;
@@ -143,17 +148,17 @@ async function storeKeyContext(request, record, denied) {
     denied = errorResponse(HTTP_STATUS.UNAUTHORIZED, "Kunci API ini tidak aktif.");
   } else if (!denied && !metered) {
     denied = errorResponse(HTTP_STATUS.UNAUTHORIZED, "Kirim kunci API lewat header Authorization: Bearer atau x-api-key.");
-  } else if (!denied && (pathname.includes("/v1beta") || !STORE_PATHS.test(pathname))) {
+  } else if (!denied && (pathname.includes("/v1beta") || !kind)) {
     denied = errorResponse(HTTP_STATUS.FORBIDDEN, "Endpoint ini tidak tersedia untuk kunci pelanggan.");
   }
   const allowance = await getStoreAllowance(record.ownerId);
   const ctx = {
-    keyId: record.id, keyName: record.name || record.id, restricted: true, denied,
+    keyId: record.id, keyName: record.name || record.id, ownerId: record.ownerId, restricted: true, denied,
     allow: allowance.models.map((m) => m.model), store: allowance.models, billedModel: null, _sets: null,
   };
   ctx.storeGate = (requested) => {
     if (ctx.denied) return ctx.denied;
-    const check = allowance.check(requested);
+    const check = allowance.check(requested, kind);
     if (check.ok) {
       ctx.billedModel = requested;
       return null;

@@ -2,8 +2,10 @@ import { cookies } from "next/headers";
 import { shouldUseSecureCookie } from "@/lib/auth/dashboardSession";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
 import { dispatch, json } from "@/lib/store/http";
-import { getStoreConfig, StoreError } from "@/lib/store/config";
+import { getStoreConfig, manualPay, StoreError } from "@/lib/store/config";
 import * as accounts from "@/lib/store/accounts";
+import { gatewayOn, qrPng, validSignature } from "@/lib/store/gateway";
+import { mailOn } from "@/lib/store/mail";
 import * as orders from "@/lib/store/orders";
 import * as reports from "@/lib/store/reports";
 import * as tickets from "@/lib/store/tickets";
@@ -15,6 +17,10 @@ const REDEEMS_PER_HOUR = 20;
 const NEW_KEYS_PER_HOUR = 20;
 const LOGINS_PER_IP_HOUR = 60;
 const LOGINS_PER_EMAIL_HOUR = 30; // holds even when the IP is spoofed
+const ORDERS_PER_HOUR = 30;
+const MAILS_PER_ADDRESS_HOUR = 3;
+const MAIL_REQUESTS_PER_IP_HOUR = 10;
+const MAX_WEBHOOK = 20_000;
 const hits = new Map(); // bucket → timestamps in the last hour
 
 // ponytail: in-memory, so a restart resets it; same trade-off as loginLimiter.
@@ -41,7 +47,7 @@ async function signIn(request, user) {
 const publicConfig = (c) => ({
   open: c.open, storeName: c.storeName, contact: c.contact, announcement: c.announcement, minTopupIdr: c.minTopupIdr,
   freeDailyRequests: c.freeDailyRequests, referralPct: c.referralPct, loyaltyPct: c.loyaltyPct, loyaltyMinIdr: c.loyaltyMinIdr,
-  canPay: !!(c.qrisImage || c.payInstructions),
+  canPay: gatewayOn() || manualPay(c), autoPay: gatewayOn(), mail: mailOn(),
 });
 
 const publicRoutes = {
@@ -51,7 +57,10 @@ const publicRoutes = {
   },
   "POST register": async ({ request, body }) => {
     limitPerHour(`signup:${clientIp(request)}`, SIGNUPS_PER_HOUR);
-    return signIn(request, await accounts.registerUser(body));
+    const user = await accounts.registerUser(body);
+    limitPerHour(`mail:${user.email}`, MAILS_PER_ADDRESS_HOUR);
+    accounts.sendVerification(user); // not awaited: signing up must not wait for the mail server
+    return signIn(request, user);
   },
   "POST login": async ({ request, body }) => {
     const ip = clientIp(request);
@@ -66,10 +75,34 @@ const publicRoutes = {
     recordSuccess(bucket);
     return signIn(request, user);
   },
+  "POST verify": ({ request, body }) => {
+    limitPerHour(`verify:${clientIp(request)}`, LOGINS_PER_IP_HOUR);
+    return accounts.verifyEmail(body.token);
+  },
+  // Same answer, and the same time to answer, whether or not the address has an account.
+  "POST forgot": ({ request, body }) => {
+    if (!mailOn()) throw new StoreError("Reset lewat email belum aktif. Hubungi admin.", 503);
+    const email = String(body.email || "").trim().toLowerCase().slice(0, 254);
+    limitPerHour(`forgot:${clientIp(request)}`, MAIL_REQUESTS_PER_IP_HOUR);
+    limitPerHour(`mail:${email}`, MAILS_PER_ADDRESS_HOUR);
+    accounts.sendReset(email).catch((e) => console.error("[store] reset:", e.message));
+  },
+  "POST reset": ({ request, body }) => {
+    limitPerHour(`reset:${clientIp(request)}`, MAIL_REQUESTS_PER_IP_HOUR);
+    return accounts.resetPassword(body.token, body.password);
+  },
   "POST logout": async () => { (await cookies()).delete(accounts.STORE_COOKIE); },
 };
 
+function needVerified(user) {
+  if (user.mustVerify) throw new StoreError("Verifikasi emailmu dulu. Tautannya sudah kami kirim.", 403);
+}
+
 const privateRoutes = {
+  "POST verify/send": ({ user }) => {
+    limitPerHour(`mail:${user.email}`, MAILS_PER_ADDRESS_HOUR);
+    accounts.sendVerification(user);
+  },
   "GET me": async ({ user }) => {
     const [subs, keys, list, discountPct, config] = await Promise.all([
       reports.customerSubs(user.id), accounts.listKeys(user.id), orders.listOrders({ userId: user.id, status: "pending" }),
@@ -83,6 +116,7 @@ const privateRoutes = {
   },
   "GET keys": async ({ user }) => ({ keys: await accounts.listKeys(user.id) }),
   "POST keys": async ({ user, body }) => {
+    needVerified(user);
     limitPerHour(`key:${user.id}`, NEW_KEYS_PER_HOUR);
     return { key: await accounts.createKey(user.id, body.name) };
   },
@@ -90,26 +124,55 @@ const privateRoutes = {
   "DELETE keys/:id": ({ user, id }) => accounts.deleteKey(user.id, id),
   "GET orders": async ({ user }) => {
     const [list, c] = await Promise.all([orders.listOrders({ userId: user.id }), getStoreConfig()]);
-    return { orders: list, payment: { qrisImage: c.qrisImage, payInstructions: c.payInstructions, contact: c.contact } };
+    return { orders: list, payment: { auto: gatewayOn(), qrisImage: c.qrisImage, payInstructions: c.payInstructions, contact: c.contact } };
   },
-  "POST orders": async ({ user, body }) => ({ order: await orders.createOrder(user.id, body) }),
+  "POST orders": async ({ user, body }) => {
+    needVerified(user);
+    limitPerHour(`order:${user.id}`, ORDERS_PER_HOUR);
+    return { order: await orders.createOrder(user.id, body) };
+  },
+  "POST orders/:id/check": async ({ user, id }) => ({ order: await orders.checkOrder(user.id, id) }),
+  "GET orders/:id/qr": async ({ user, id }) => {
+    const order = (await orders.listOrders({ userId: user.id, status: "pending" })).find((o) => o.id === id && o.gatewayId);
+    if (!order) throw new StoreError("Pesanan tidak ditemukan", 404);
+    return new Response(await qrPng(order.gatewayId), { headers: { "Content-Type": "image/png", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+  },
   "POST orders/:id/claim": ({ user, id, body }) => orders.claimOrder(user.id, id, body.note),
   "POST orders/:id/cancel": ({ user, id }) => orders.cancelOrder(id, user.id),
   "GET wallet": async ({ user }) => ({ balanceMicro: user.balanceMicro, ledger: await reports.customerLedger(user.id) }),
   "GET usage": ({ user, query }) => reports.customerUsage(user.id, query.get("days") || 7),
   "POST redeem": ({ user, body }) => {
+    needVerified(user);
     limitPerHour(`redeem:${user.id}`, REDEEMS_PER_HOUR);
     return orders.redeemCode(user.id, body.code);
   },
-  "POST gift": async ({ user, body }) => ({ code: await orders.createGift(user.id, body.amountIdr) }),
+  "POST gift": async ({ user, body }) => {
+    needVerified(user);
+    return { code: await orders.createGift(user.id, body.amountIdr) };
+  },
   "GET tickets": async ({ user }) => ({ tickets: await tickets.listTickets(user.id) }),
   "POST tickets": ({ user, body }) => tickets.createTicket(user.id, body),
   "GET tickets/:id": ({ user, id }) => tickets.getTicket(id, user.id),
   "POST tickets/:id": ({ user, id, body }) => tickets.replyTicket(id, body.body, user.id),
 };
 
+/** Payment gateway callback. The signature lets it in; the gateway's own record decides. */
+async function paymentWebhook(request) {
+  const raw = await request.text();
+  if (raw.length > MAX_WEBHOOK || !validSignature(raw, request.headers.get("x-gateway-signature"))) return json({ error: "Tanda tangan tidak valid" }, 401);
+  try {
+    const { invoice } = JSON.parse(raw);
+    await orders.settleFromGateway(String(invoice?.order_id || ""));
+    return json({ ok: true });
+  } catch (e) {
+    console.error("[store] payment webhook:", e.message); // a non-2xx makes the gateway retry
+    return json({ error: "Coba lagi" }, 503);
+  }
+}
+
 async function handle(request, { params }) {
   const { path } = await params;
+  if (request.method === "POST" && path.join("/") === "bayar") return paymentWebhook(request);
   if (publicRoutes[`${request.method} ${path.join("/")}`]) return dispatch(publicRoutes, request, path);
   const user = await accounts.readSession((await cookies()).get(accounts.STORE_COOKIE)?.value);
   if (!user) return json({ error: "Silakan masuk dulu" }, 401);

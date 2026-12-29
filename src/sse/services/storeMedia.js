@@ -1,0 +1,67 @@
+// Images and videos bought with a customer key: one paid unit per request, reserved
+// before the provider is called and given back when nothing is delivered.
+import { errorResponse } from "open-sse/utils/error.js";
+import { refundMedia, reserveMedia, saveVideoJob, settleVideoJob } from "@/lib/store/billing.js";
+
+// Only fields that cannot raise the cost of a unit or make this server fetch a URL.
+const FIELDS = {
+  image: ["model", "prompt", "size", "aspect_ratio", "style", "background", "output_format", "response_format"],
+  video: ["model", "prompt", "duration", "aspect_ratio"],
+};
+
+const pick = (body, kind) => Object.fromEntries(FIELDS[kind].filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+
+/** The request to send on, or `{ error }`. Call after the key gate has accepted `body.model`. */
+export function storeMediaBody(ctx, kind, body) {
+  if (typeof body?.prompt !== "string" || !body.prompt.trim()) return { error: errorResponse(400, "Isi prompt.") };
+  if (body.n !== undefined && Number(body.n) !== 1) return { error: errorResponse(400, "Satu permintaan menghasilkan satu gambar. Hapus n, atau isi 1.") };
+  const out = pick(body, kind);
+  if (kind === "video") {
+    const { maxSeconds } = ctx.store.find((m) => m.model === body.model);
+    const seconds = Number(body.duration ?? body.seconds ?? maxSeconds);
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > maxSeconds) return { error: errorResponse(400, `duration harus 1–${maxSeconds} detik untuk model ini.`) };
+    out.duration = seconds;
+  }
+  return { body: out };
+}
+
+/** Runs `send` with one unit reserved. Any answer but a success gives the unit back. */
+export async function withReservedUnit(ctx, kind, model, send) {
+  const usageId = await reserveMedia({ userId: ctx.ownerId, keyId: ctx.keyId, model, kind });
+  if (!usageId) return errorResponse(402, "Paket atau saldo tidak cukup untuk satu hasil. Isi ulang di halaman /beli.");
+  let delivered = false;
+  try {
+    const response = await send();
+    const result = kind === "video" && response.ok ? await registerVideo(ctx, usageId, response) : response;
+    delivered = result.ok;
+    return result;
+  } finally {
+    if (!delivered) await refundMedia(usageId);
+  }
+}
+
+const statusOf = (json) => String(json?.status || "").toLowerCase();
+const DONE = new Set(["completed", "succeeded", "done"]);
+const FAILED = new Set(["failed", "error", "cancelled", "canceled"]);
+
+async function registerVideo(ctx, usageId, response) {
+  const json = await response.clone().json().catch(() => null);
+  const headers = new Headers(response.headers);
+  const connectionId = headers.get("x-9router-connection-id");
+  headers.delete("x-9router-connection-id");
+  const id = json?.request_id || json?.id;
+  if (!id || FAILED.has(statusOf(json))) return errorResponse(502, "Penyedia tidak menghasilkan video. Kamu tidak dipotong.");
+  if (!DONE.has(statusOf(json))) await saveVideoJob({ id, userId: ctx.ownerId, usageId, provider: ctx.videoProvider, connectionId });
+  return new Response(response.body, { status: response.status, headers });
+}
+
+/** A poll answer: refund a failed job once, and hide which account ran it. */
+export async function finishVideoPoll(job, response) {
+  const json = await response.clone().json().catch(() => null);
+  const status = statusOf(json);
+  if (FAILED.has(status) || (DONE.has(status) && json.video === null)) await settleVideoJob(job, true);
+  else if (DONE.has(status)) await settleVideoJob(job, false);
+  const headers = new Headers(response.headers);
+  headers.delete("x-9router-connection-id");
+  return new Response(response.body, { status: response.status, headers });
+}

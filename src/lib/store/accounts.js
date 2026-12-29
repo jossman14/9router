@@ -5,7 +5,8 @@ import { getAdapter } from "../db/driver.js";
 import { bumpDbVersion } from "../db/dbVersion.js";
 import { deleteApiKey } from "../db/repos/apiKeysRepo.js";
 import { deriveSessionSecret } from "../auth/dashboardSession.js";
-import { getStoreConfig, StoreError } from "./config.js";
+import { getStoreConfig, publicUrl, StoreError } from "./config.js";
+import { mailOn, sendLink } from "./mail.js";
 import { grantPackage } from "./orders.js";
 
 const BCRYPT_ROUNDS = 12;
@@ -26,14 +27,14 @@ function checkPassword(password) {
 
 const publicUser = (u) => u && ({
   id: u.id, email: u.email, name: u.name, isActive: !!u.isActive, balanceMicro: Number(u.balanceMicro) || 0,
-  refCode: u.refCode, createdAt: u.createdAt,
+  refCode: u.refCode, createdAt: u.createdAt, emailVerified: !!u.emailVerifiedAt, mustVerify: mailOn() && !u.emailVerifiedAt,
 });
 
 export async function registerUser({ email, password, name, ref }) {
   const cfg = await getStoreConfig();
   if (!cfg.open) throw new StoreError("Pendaftaran sedang ditutup", 403);
   const mail = cleanEmail(email);
-  if (mail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new StoreError("Format email tidak valid");
+  if (mail.length > 254 || !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(mail)) throw new StoreError("Format email tidak valid");
   checkPassword(password);
   const db = await getAdapter();
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -46,10 +47,72 @@ export async function registerUser({ email, password, name, ref }) {
       `INSERT INTO users(id, email, passwordHash, name, role, tokenVersion, isActive, balanceMicro, refCode, referredBy, createdAt, updatedAt) VALUES(?, ?, ?, ?, 'user', 1, 1, 0, ?, ?, ?, ?)`,
       [id, mail, passwordHash, String(name || "").trim().slice(0, 60) || mail.split("@")[0], newRefCode(), referrer?.id || null, at, at]
     );
-    const gift = cfg.signupPackageId && db.get(`SELECT * FROM packages WHERE id = ?`, [cfg.signupPackageId]);
-    if (gift) grantPackage(db, { userId: id, pkg: gift, qty: 1, orderId: null });
+    // With email on, the welcome package waits for a verified address.
+    if (!mailOn()) grantWelcome(db, id, cfg);
   });
   return getUser(id);
+}
+
+/** Sync; call inside a transaction. Once per customer. */
+function grantWelcome(db, userId, cfg) {
+  const pkg = cfg.signupPackageId && db.get(`SELECT * FROM packages WHERE id = ?`, [cfg.signupPackageId]);
+  if (!pkg || db.get(`SELECT id FROM subscriptions WHERE userId = ? AND packageId = ? AND orderId IS NULL`, [userId, pkg.id])) return;
+  grantPackage(db, { userId, pkg, qty: 1, orderId: null });
+}
+
+// ---- Links sent by email. Signed, not stored: a reset link carries the token version, so
+// using it (or any password change) spends it. The token sits after "#", which never
+// reaches a server log or a Referer header.
+
+const link = async (audience, page, user, claims, ttl) =>
+  `${publicUrl()}/${page}#token=${await new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setSubject(user.id).setAudience(audience).setIssuedAt().setExpirationTime(ttl).sign(SECRET)}`;
+
+async function readLink(audience, token) {
+  try {
+    return (await jwtVerify(String(token || ""), SECRET, { audience, algorithms: ["HS256"] })).payload;
+  } catch {
+    throw new StoreError("Tautan sudah tidak berlaku. Minta tautan baru.", 410);
+  }
+}
+
+export async function sendVerification(user) {
+  if (!mailOn() || user.emailVerified) return;
+  await sendLink(user.email, {
+    subject: "Verifikasi email", button: "Verifikasi email", url: await link("store-verify", "verifikasi", user, {}, "24h"),
+    intro: "Klik tautan ini untuk memverifikasi emailmu.", outro: "Tautan berlaku 24 jam. Kalau kamu tidak mendaftar, abaikan email ini.",
+  });
+}
+
+export async function verifyEmail(token) {
+  await markVerified((await readLink("store-verify", token)).sub);
+}
+
+export async function markVerified(userId) {
+  const cfg = await getStoreConfig();
+  const db = await getAdapter();
+  db.transaction(() => {
+    if (db.run(`UPDATE users SET emailVerifiedAt = ?, updatedAt = ? WHERE id = ? AND emailVerifiedAt IS NULL`, [nowIso(), nowIso(), userId]).changes) grantWelcome(db, userId, cfg);
+  });
+}
+
+/** Silent when the address is unknown: the caller must not tell the visitor. */
+export async function sendReset(email) {
+  const db = await getAdapter();
+  const row = db.get(`SELECT id, email, tokenVersion FROM users WHERE email = ? AND isActive = 1`, [cleanEmail(email)]);
+  if (!row) return;
+  await sendLink(row.email, {
+    subject: "Atur ulang kata sandi", button: "Buat kata sandi baru", url: await link("store-reset", "reset-sandi", row, { tv: row.tokenVersion }, "1h"),
+    intro: "Klik tautan ini untuk membuat kata sandi baru.", outro: "Tautan berlaku 1 jam dan hanya sekali pakai. Kalau kamu tidak memintanya, abaikan email ini; kata sandimu tetap sama.",
+  });
+}
+
+export async function resetPassword(token, password) {
+  const { sub, tv } = await readLink("store-reset", token);
+  const db = await getAdapter();
+  const row = db.get(`SELECT tokenVersion, isActive FROM users WHERE id = ?`, [sub]);
+  if (!row?.isActive || row.tokenVersion !== tv) throw new StoreError("Tautan sudah tidak berlaku. Minta tautan baru.", 410);
+  await setPassword(sub, password, undefined, tv);
+  await markVerified(sub); // the link reached this mailbox
 }
 
 const newRefCode = () => crypto.randomBytes(5).toString("hex");
@@ -97,7 +160,7 @@ export async function readSession(token) {
 }
 
 /** Sets a new password and signs out every other session. */
-export async function setPassword(userId, password, currentPassword) {
+export async function setPassword(userId, password, currentPassword, onlyVersion = null) {
   checkPassword(password);
   const db = await getAdapter();
   const row = db.get(`SELECT passwordHash FROM users WHERE id = ?`, [userId]);
@@ -106,7 +169,8 @@ export async function setPassword(userId, password, currentPassword) {
     throw new StoreError("Kata sandi lama salah", 403);
   }
   const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  db.run(`UPDATE users SET passwordHash = ?, tokenVersion = tokenVersion + 1, updatedAt = ? WHERE id = ?`, [hash, nowIso(), userId]);
+  const res = db.run(`UPDATE users SET passwordHash = ?, tokenVersion = tokenVersion + 1, updatedAt = ? WHERE id = ? AND tokenVersion = COALESCE(?, tokenVersion)`, [hash, nowIso(), userId, onlyVersion]);
+  if (!res.changes) throw new StoreError("Tautan sudah tidak berlaku. Minta tautan baru.", 410);
 }
 
 export async function setName(userId, name) {

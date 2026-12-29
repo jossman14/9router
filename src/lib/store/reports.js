@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { getAdapter } from "../db/driver.js";
 import { activeSubs, jakartaDayStart, MICRO, postLedger } from "./billing.js";
-import { StoreError } from "./config.js";
+import { KINDS, StoreError } from "./config.js";
 
 const nowIso = () => new Date().toISOString();
 
@@ -12,22 +12,30 @@ function int(value, min, max, label) {
   return n;
 }
 
+function kindOf(value) {
+  if (!KINDS.includes(value)) throw new StoreError("Jenis harus teks, gambar, atau video");
+  return value;
+}
+
 export async function listPrices({ all = false } = {}) {
   const db = await getAdapter();
   return db.all(`SELECT * FROM storePrices ${all ? "" : "WHERE isActive = 1"} ORDER BY sortOrder, model`)
     .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive }));
 }
 
-export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0 }) {
+export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0, kind = "text", unitIdr = 0, maxSeconds = 0 }) {
+  const media = kindOf(kind) !== "text";
   const id = String(model || "").trim();
   if (!id || id.length > 120) throw new StoreError("Nama model wajib diisi");
   const db = await getAdapter();
   db.run(
-    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt, kind, unitIdr, maxSeconds) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(model) DO UPDATE SET label = excluded.label, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr,
-       isFree = excluded.isFree, isActive = excluded.isActive, sortOrder = excluded.sortOrder, updatedAt = excluded.updatedAt`,
-    [id, String(label || "").trim().slice(0, 80), int(inputIdr || 0, 0, 10_000_000, "Harga input"), int(outputIdr || 0, 0, 10_000_000, "Harga output"),
-      isFree ? 1 : 0, isActive ? 1 : 0, int(sortOrder || 0, -1000, 1000, "Urutan"), nowIso()]);
+       isFree = excluded.isFree, isActive = excluded.isActive, sortOrder = excluded.sortOrder, updatedAt = excluded.updatedAt,
+       kind = excluded.kind, unitIdr = excluded.unitIdr, maxSeconds = excluded.maxSeconds`,
+    [id, String(label || "").trim().slice(0, 80), int((!media && inputIdr) || 0, 0, 10_000_000, "Harga input"), int((!media && outputIdr) || 0, 0, 10_000_000, "Harga output"),
+      isFree && !media ? 1 : 0, isActive ? 1 : 0, int(sortOrder || 0, -1000, 1000, "Urutan"), nowIso(),
+      kind, int((media && unitIdr) || 0, 0, 10_000_000, "Harga per hasil"), kind === "video" ? int(maxSeconds, 1, 60, "Durasi maksimal") : 0]);
 }
 
 export async function deletePrice(model) {
@@ -39,26 +47,29 @@ export async function savePackage(input) {
   const name = String(input.name || "").trim().slice(0, 60);
   if (!name) throw new StoreError("Nama paket wajib diisi");
   const models = Array.isArray(input.allowedModels) ? [...new Set(input.allowedModels.map((m) => String(m).trim()).filter(Boolean))] : [];
+  const kind = kindOf(input.kind || "text");
+  const quota = int(input.tokenQuota, 1, 1_000_000_000_000, kind === "text" ? "Token" : "Jumlah");
   const values = [name, String(input.description || "").trim().slice(0, 300), int(input.priceIdr, 0, 100_000_000, "Harga"),
-    int(input.tokenQuota, 1, 1_000_000_000_000, "Token"), JSON.stringify(models), int(input.durationDays, 1, 3650, "Masa aktif"),
+    quota, kind, int(input.weeklyQuota || 0, 0, quota, "Kuota mingguan"), JSON.stringify(models), int(input.durationDays, 1, 3650, "Masa aktif"),
     input.isActive === false ? 0 : 1, int(input.sortOrder || 0, -1000, 1000, "Urutan"), nowIso()];
   const db = await getAdapter();
   if (input.id) {
-    const res = db.run(`UPDATE packages SET name = ?, description = ?, priceIdr = ?, tokenQuota = ?, allowedModels = ?, durationDays = ?, isActive = ?, sortOrder = ?, updatedAt = ? WHERE id = ?`, [...values, input.id]);
+    const res = db.run(`UPDATE packages SET name = ?, description = ?, priceIdr = ?, tokenQuota = ?, kind = ?, weeklyQuota = ?, allowedModels = ?, durationDays = ?, isActive = ?, sortOrder = ?, updatedAt = ? WHERE id = ?`, [...values, input.id]);
     if (!res.changes) throw new StoreError("Paket tidak ditemukan", 404);
     return input.id;
   }
   const id = crypto.randomUUID();
-  db.run(`INSERT INTO packages(name, description, priceIdr, tokenQuota, allowedModels, durationDays, isActive, sortOrder, updatedAt, id, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [...values, id, nowIso()]);
+  db.run(`INSERT INTO packages(name, description, priceIdr, tokenQuota, kind, weeklyQuota, allowedModels, durationDays, isActive, sortOrder, updatedAt, id, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [...values, id, nowIso()]);
   return id;
 }
 
 export async function customerSubs(userId) {
   const db = await getAdapter();
-  const usable = new Set(activeSubs(db, userId).map((s) => s.id));
+  const running = new Map(activeSubs(db, userId).map((s) => [s.id, s]));
   return db.all(`SELECT * FROM subscriptions WHERE userId = ? ORDER BY createdAt DESC LIMIT 50`, [userId])
     .map((s) => ({ id: s.id, name: s.packageName, tokenQuota: s.tokenQuota, tokensUsed: s.tokensUsed, expiresAt: s.expiresAt,
-      startedAt: s.startedAt, allowedModels: JSON.parse(s.allowedModels || "[]"), usable: usable.has(s.id) }));
+      startedAt: s.startedAt, allowedModels: JSON.parse(s.allowedModels || "[]"), usable: running.has(s.id),
+      kind: s.kind, weeklyQuota: s.weeklyQuota, weekUsed: running.get(s.id)?.weekUsed || 0, weekResetsAt: running.get(s.id)?.weekResetsAt || null }));
 }
 
 export async function customerLedger(userId) {
@@ -71,16 +82,17 @@ export async function customerUsage(userId, days) {
   const db = await getAdapter();
   const from = new Date(Date.parse(jakartaDayStart()) - (span - 1) * 86_400_000).toISOString();
   // Rows are UTC; shift by 7h so days match the customer's calendar (WIB).
-  const rows = db.all(`SELECT u.model, u.promptTokens, u.completionTokens, u.packageTokens, u.costMicro, u.createdAt, k.name AS keyName
+  const rows = db.all(`SELECT u.model, u.promptTokens, u.completionTokens, u.packageTokens, u.units, u.costMicro, u.createdAt, k.name AS keyName
     FROM storeUsage u LEFT JOIN apiKeys k ON k.id = u.keyId WHERE u.userId = ? AND u.createdAt >= ? ORDER BY u.id DESC LIMIT 20000`, [userId, from]);
   const byDay = {};
   const byModel = {};
   for (const r of rows) {
     const day = new Date(Date.parse(r.createdAt) + 7 * 3600_000).toISOString().slice(0, 10);
     for (const [map, key] of [[byDay, day], [byModel, r.model]]) {
-      const b = (map[key] ||= { key, requests: 0, tokens: 0, costMicro: 0 });
+      const b = (map[key] ||= { key, requests: 0, tokens: 0, units: 0, costMicro: 0 });
       b.requests += 1;
       b.tokens += r.promptTokens + r.completionTokens;
+      b.units += r.units;
       b.costMicro += r.costMicro;
     }
   }
@@ -111,8 +123,8 @@ export async function listCustomers(query = "") {
   const db = await getAdapter();
   const like = `%${String(query).trim().toLowerCase().replace(/[%_]/g, "")}%`;
   return db.all(
-    `SELECT u.id, u.email, u.name, u.isActive, u.balanceMicro, u.createdAt,
-       (SELECT COALESCE(SUM(tokenQuota - tokensUsed), 0) FROM subscriptions s WHERE s.userId = u.id AND s.status = 'active' AND s.tokensUsed < s.tokenQuota AND (s.expiresAt IS NULL OR s.expiresAt > ?)) AS tokensLeft
+    `SELECT u.id, u.email, u.name, u.isActive, u.balanceMicro, u.createdAt, u.emailVerifiedAt,
+       (SELECT COALESCE(SUM(tokenQuota - tokensUsed), 0) FROM subscriptions s WHERE s.userId = u.id AND s.kind = 'text' AND s.status = 'active' AND s.tokensUsed < s.tokenQuota AND (s.expiresAt IS NULL OR s.expiresAt > ?)) AS tokensLeft
      FROM users u WHERE u.email LIKE ? OR LOWER(COALESCE(u.name, '')) LIKE ? ORDER BY u.createdAt DESC LIMIT 200`, [nowIso(), like, like])
     .map((u) => ({ ...u, isActive: !!u.isActive }));
 }

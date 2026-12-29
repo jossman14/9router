@@ -28,6 +28,11 @@ const MAX_QRIS_CHARS = 700_000;
 /** This site's own address, for links in emails and payment callbacks. Never taken from the Host header. */
 export const publicUrl = () => (process.env.BASE_URL || "").replace(/\/$/, "");
 
+// Checked here and in the shop, so an order is never created without a way to pay it.
+export const manualPay = (cfg) => !!(cfg.qrisImage || cfg.payInstructions);
+
+export const KINDS = ["text", "image", "video"];
+
 export class StoreError extends Error {
   constructor(message, status = 400) {
     super(message);

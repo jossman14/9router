@@ -25,7 +25,7 @@ export async function sendLink(to, { subject, intro, button, url, outro }) {
       connectionTimeout: 5000, greetingTimeout: 10_000, socketTimeout: 20_000,
     });
     await transport.sendMail({
-      from: { name: storeName, address: process.env.SMTP_FROM || process.env.SMTP_USER }, to, subject: `${subject} ${storeName}`,
+      from: { name: storeName, address: process.env.SMTP_FROM || process.env.SMTP_USER }, to: { name: "", address: to }, subject: `${subject} ${storeName}`,
       text: `${intro}\n\n${url}\n\n${outro}`,
       html: `<div style="font-family:sans-serif;max-width:440px;line-height:1.5"><h2>${escapeHtml(storeName)}</h2><p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(url)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#4f46e5;color:#fff;text-decoration:none;font-weight:600">${escapeHtml(button)}</a></p><p style="color:#555;font-size:14px">${escapeHtml(outro)}</p></div>`,
     });

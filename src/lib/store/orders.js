@@ -3,9 +3,12 @@
 import crypto from "node:crypto";
 import { getAdapter } from "../db/driver.js";
 import { MICRO, postLedger } from "./billing.js";
-import { getStoreConfig, StoreError } from "./config.js";
+import { createInvoice, gatewayOn, invoiceByOrder } from "./gateway.js";
+import { getStoreConfig, manualPay, StoreError } from "./config.js";
 
 const ORDER_TTL_MS = 24 * 3600_000;
+const GATEWAY_GRACE_MS = 10 * 60_000; // a payment made in the last seconds still needs time to arrive
+const GATEWAY_CHECK_MS = 10_000;
 const MAX_PENDING = 5;
 const MAX_QTY = 20;
 const MAX_TOPUP_IDR = 50_000_000;
@@ -25,8 +28,8 @@ export function grantPackage(db, { userId, pkg, qty, orderId }) {
   const at = nowIso();
   const expiresAt = new Date(Date.now() + pkg.durationDays * 86_400_000).toISOString();
   db.run(
-    `INSERT INTO subscriptions(id, userId, packageId, packageName, tokenQuota, tokensUsed, allowedModels, rpm, maxKeys, status, orderId, startedAt, expiresAt, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, 0, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
-    [crypto.randomUUID(), userId, pkg.id, pkg.name, pkg.tokenQuota * qty, pkg.allowedModels || "[]", pkg.rpm, pkg.maxKeys, orderId, at, expiresAt, at, at]
+    `INSERT INTO subscriptions(id, userId, packageId, packageName, tokenQuota, tokensUsed, kind, weeklyQuota, allowedModels, rpm, maxKeys, status, orderId, startedAt, expiresAt, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+    [crypto.randomUUID(), userId, pkg.id, pkg.name, pkg.tokenQuota * qty, pkg.kind || "text", (pkg.weeklyQuota || 0) * qty, pkg.allowedModels || "[]", pkg.rpm, pkg.maxKeys, orderId, at, expiresAt, at, at]
   );
 }
 
@@ -40,10 +43,12 @@ export async function loyaltyDiscount(userId) {
   return lifetimeSpend(await getAdapter(), userId) >= cfg.loyaltyMinIdr ? cfg.loyaltyPct : 0;
 }
 
-/** Unpaid orders lapse after a day unless the customer says they have paid. */
+/** Unpaid orders lapse with their QRIS, or after a day; not once the customer says they have paid by hand. */
 function expireOrders(db) {
   db.run(`UPDATE orders SET status = 'expired', updatedAt = ? WHERE status = 'pending' AND claimedAt IS NULL AND createdAt < ?`,
     [nowIso(), new Date(Date.now() - ORDER_TTL_MS).toISOString()]);
+  db.run(`UPDATE orders SET status = 'expired', updatedAt = ? WHERE status = 'pending' AND gatewayExpiresAt < ?`,
+    [nowIso(), new Date(Date.now() - GATEWAY_GRACE_MS).toISOString()]);
 }
 
 export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr, method = "transfer" }) {
@@ -52,7 +57,8 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
   if (!["package", "topup"].includes(kind)) throw new StoreError("Jenis pesanan tidak dikenal");
   if (!["transfer", "balance"].includes(method)) throw new StoreError("Cara bayar tidak dikenal");
   if (kind === "topup" && method === "balance") throw new StoreError("Saldo tidak bisa diisi dari saldo");
-  if (method === "transfer" && !cfg.qrisImage && !cfg.payInstructions) {
+  const auto = method === "transfer" && gatewayOn();
+  if (method === "transfer" && !auto && !manualPay(cfg)) {
     throw new StoreError("Cara pembayaran belum disiapkan penjual. Hubungi admin.", 503);
   }
   const db = await getAdapter();
@@ -96,12 +102,57 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
     if (db.get(`SELECT COUNT(*) AS n FROM orders WHERE userId = ? AND status = 'pending'`, [userId]).n >= MAX_PENDING) {
       throw new StoreError(`Masih ada ${MAX_PENDING} pesanan belum dibayar. Batalkan salah satu dulu.`);
     }
+    if (auto) return insert("pending", base, null);
     const taken = new Set(db.all(`SELECT payAmount FROM orders WHERE status = 'pending' AND payAmount > ? AND payAmount <= ?`, [base, base + UNIQUE_SUFFIX_MAX]).map((r) => r.payAmount));
     const free = Array.from({ length: UNIQUE_SUFFIX_MAX }, (_, i) => base + i + 1).filter((n) => !taken.has(n));
     if (!free.length) throw new StoreError("Terlalu banyak pesanan dengan nominal ini. Coba lagi nanti.", 503);
     insert("pending", free[crypto.randomInt(free.length)], null);
   });
+  if (auto) await attachInvoice(db, id);
   return getOrder(id);
+}
+
+async function attachInvoice(db, id) {
+  const { amountIdr } = await getOrder(id);
+  try {
+    const inv = await createInvoice(id, amountIdr);
+    db.run(`UPDATE orders SET gatewayId = ?, payAmount = ?, gatewayExpiresAt = ?, updatedAt = ? WHERE id = ?`,
+      [String(inv.id), inv.payable_amount, new Date(inv.expires_at).toISOString(), nowIso(), id]);
+  } catch (e) {
+    db.run(`UPDATE orders SET status = 'cancelled', updatedAt = ? WHERE id = ? AND status = 'pending'`, [nowIso(), id]);
+    throw e;
+  }
+}
+
+/**
+ * Ask the gateway whether an order was paid, and complete it if so. A late payment
+ * also completes an order that lapsed or was cancelled here: the money has arrived.
+ */
+export async function settleFromGateway(id) {
+  const order = await getOrder(id);
+  if (!order?.gatewayId || order.status === "paid") return;
+  const inv = await invoiceByOrder(id);
+  if (inv?.status !== "PAID" || String(inv.id) !== order.gatewayId || inv.base_amount !== order.amountIdr || inv.payable_amount !== order.payAmount) return;
+  try {
+    await completeOrder(id, ["pending", "expired", "cancelled"]);
+  } catch (e) {
+    if ((await getOrder(id)).status !== "paid") throw e; // else the webhook and a page check met; one of them won
+  }
+}
+
+const lastCheck = new Map(); // order id → time; keeps an open page from hammering the gateway
+
+/** The customer's page is waiting for this order. */
+export async function checkOrder(userId, id) {
+  const own = async () => (await listOrders({ userId })).find((o) => o.id === id);
+  const order = await own();
+  if (!order) throw new StoreError("Pesanan tidak ditemukan", 404);
+  const now = Date.now();
+  if (order.status !== "pending" || now - (lastCheck.get(id) || 0) < GATEWAY_CHECK_MS) return order;
+  if (lastCheck.size > 1000) lastCheck.clear();
+  lastCheck.set(id, now);
+  await settleFromGateway(id).catch((e) => console.error("[store] order check:", e.message)); // the webhook still completes it
+  return own();
 }
 
 export async function getOrder(id) {
@@ -118,12 +169,13 @@ export async function listOrders({ userId, status, limit = 100 } = {}) {
   if (status) { where.push("o.status = ?"); params.push(status); }
   return db.all(
     `SELECT o.*, u.email, u.name AS userName FROM orders o LEFT JOIN users u ON u.id = o.userId
-     ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY o.createdAt DESC LIMIT ?`, [...params, limit]);
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY o.createdAt DESC LIMIT ?`, [...params, limit])
+    .map((o) => ({ ...o, payLeftSec: o.gatewayExpiresAt ? Math.max(0, Math.round((Date.parse(o.gatewayExpiresAt) - Date.now()) / 1000)) : null }));
 }
 
 export async function claimOrder(userId, id, note) {
   const db = await getAdapter();
-  const res = db.run(`UPDATE orders SET claimedAt = ?, note = ?, updatedAt = ? WHERE id = ? AND userId = ? AND status = 'pending'`,
+  const res = db.run(`UPDATE orders SET claimedAt = ?, note = ?, updatedAt = ? WHERE id = ? AND userId = ? AND status = 'pending' AND gatewayId IS NULL`,
     [nowIso(), String(note || "").trim().slice(0, 200), nowIso(), id, userId]);
   if (!res.changes) throw new StoreError("Pesanan tidak bisa dikonfirmasi", 409);
 }
@@ -135,13 +187,16 @@ export async function cancelOrder(id, userId = null) {
   if (!res.changes) throw new StoreError("Pesanan tidak bisa dibatalkan", 409);
 }
 
-/** Admin saw the money. Only the call that flips the status grants anything. */
-export async function confirmOrder(id) {
+/** Admin saw the money. */
+export const confirmOrder = (id) => completeOrder(id, ["pending", "expired"]);
+
+async function completeOrder(id, from) {
   const cfg = await getStoreConfig();
   const db = await getAdapter();
   db.transaction(() => {
     const at = nowIso();
-    const res = db.run(`UPDATE orders SET status = 'paid', paidAt = ?, updatedAt = ? WHERE id = ? AND status IN ('pending', 'expired')`, [at, at, id]);
+    const res = db.run(`UPDATE orders SET status = 'paid', paidAt = ?, updatedAt = ? WHERE id = ? AND status IN (${from.map(() => "?").join(", ")})`, [at, at, id, ...from]);
+    // Only the call that flips the status grants anything.
     if (res.changes !== 1) throw new StoreError("Pesanan sudah diproses atau tidak ada", 409);
     const o = db.get(`SELECT * FROM orders WHERE id = ?`, [id]);
     // Orders written by the earlier SaaS build have no payAmount.

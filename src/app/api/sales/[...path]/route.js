@@ -3,7 +3,9 @@
 import { getCombos } from "@/lib/localDb";
 import { dispatch } from "@/lib/store/http";
 import { getStoreConfig, setStoreConfig } from "@/lib/store/config";
-import { setPassword } from "@/lib/store/accounts";
+import { markVerified, setPassword } from "@/lib/store/accounts";
+import { gatewayOn } from "@/lib/store/gateway";
+import { mailOn } from "@/lib/store/mail";
 import * as orders from "@/lib/store/orders";
 import * as reports from "@/lib/store/reports";
 import * as tickets from "@/lib/store/tickets";
@@ -26,6 +28,7 @@ const routes = {
   "POST customers/:id/active": ({ id, body }) => reports.setCustomerActive(id, body.isActive === true),
   "POST customers/:id/balance": ({ id, body }) => reports.adjustBalance(id, body.amountIdr, body.note),
   "POST customers/:id/password": ({ id, body }) => setPassword(id, body.password),
+  "POST customers/:id/verify": ({ id }) => markVerified(id),
   "GET codes": async () => ({ codes: await reports.listCodes() }),
   "POST codes": async ({ body }) => ({ code: await orders.createCode(body) }),
   "POST codes/revoke": ({ body }) => reports.revokeCode(body.code),
@@ -33,7 +36,7 @@ const routes = {
   "GET tickets/:id": ({ id }) => tickets.getTicket(id),
   "POST tickets/:id": ({ id, body }) => tickets.replyTicket(id, body.body),
   "POST tickets/:id/close": ({ id }) => tickets.closeTicket(id),
-  "GET config": () => getStoreConfig(),
+  "GET config": async () => ({ ...(await getStoreConfig()), autoPay: gatewayOn(), mail: mailOn() }),
   "POST config": ({ body }) => setStoreConfig(body),
 };
 

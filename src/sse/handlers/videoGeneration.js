@@ -9,6 +9,8 @@ import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLim
 import { getSettings, getProviderConnectionById } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
+import { finishVideoPoll, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
+import { getVideoJob } from "@/lib/store/billing.js";
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
@@ -130,8 +132,9 @@ async function doHandleVideoCreate(request, action) {
 
   // Per-key access control: the routed provider/model must be listed. A body
   // we cannot read a model from (multipart) is denied for restricted keys.
+  const access = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccessResolved(
-    await getKeyAccessContext(request), bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
+    access, bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
   );
   if (keyAccessDenied) return keyAccessDenied;
 
@@ -142,15 +145,29 @@ async function doHandleVideoCreate(request, action) {
     if (denied) return denied;
   }
 
+  if (access?.store) {
+    const clean = storeMediaBody(access, "video", bodyInfo.parsed);
+    if (clean.error) return clean.error;
+    access.videoProvider = provider;
+    // No Idempotency-Key and no chosen account: both could reach another customer's job.
+    return withReservedUnit(access, "video", bodyInfo.parsed.model, () => sendVideoCreate(request, action, {
+      provider, model, bodyInfo: { raw: JSON.stringify(clean.body), parsed: clean.body, contentType: "application/json" }, preferredConnectionId: null, idempotencyKey: null,
+    }));
+  }
+  return sendVideoCreate(request, action, {
+    provider, model, bodyInfo,
+    preferredConnectionId: request.headers.get("x-connection-id") || null,
+    idempotencyKey: request.headers.get("idempotency-key") || null,
+  });
+}
+
+async function sendVideoCreate(request, action, { provider, model, bodyInfo, preferredConnectionId, idempotencyKey }) {
   // Strip the provider prefix (e.g. "xai/grok-imagine-video") before forwarding;
   // otherwise forward the original bytes untouched.
   let forwardBody = bodyInfo.raw;
   if (bodyInfo.parsed && model && bodyInfo.parsed.model !== model) {
     forwardBody = JSON.stringify({ ...bodyInfo.parsed, model });
   }
-
-  const preferredConnectionId = request.headers.get("x-connection-id") || null;
-  const idempotencyKey = request.headers.get("idempotency-key") || null;
 
   // noAuth providers — executor-driven generation, no credential needed
   if (NO_AUTH_VIDEO_PROVIDERS.has(provider)) {
@@ -243,8 +260,14 @@ async function doHandleVideoGet(request, requestId) {
 
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
 
-  const preferredConnectionId = request.headers.get("x-connection-id") || null;
-  const provider = await resolveGetProvider(request, preferredConnectionId);
+  // A customer may only poll a job they paid for, on the account that runs it.
+  const access = await getKeyAccessContext(request);
+  if (access?.denied) return access.denied;
+  const job = access?.store ? await getVideoJob(access.ownerId, requestId) : null;
+  if (access?.store && !job) return errorResponse(HTTP_STATUS.NOT_FOUND, "Video tidak ditemukan.");
+
+  const preferredConnectionId = job ? job.connectionId : request.headers.get("x-connection-id") || null;
+  const provider = job ? job.provider : await resolveGetProvider(request, preferredConnectionId);
 
   const credentials = await getProviderCredentials(provider, null, null, { preferredConnectionId });
   if (!credentials || credentials.allRateLimited) {
@@ -271,12 +294,16 @@ async function doHandleVideoGet(request, requestId) {
 
   if (result.success) {
     await clearAccountError(credentials.connectionId, credentials, null);
+    if (job) return finishVideoPoll(job, result.response);
     return withConnectionHeader(result.response, credentials.connectionId);
   }
 
-  await markAccountUnavailable(
-    credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
-  );
+  // Polling an old job must not let one customer take the account down for everyone.
+  if (!job || CREATE_ROTATION_STATUSES.has(result.status)) {
+    await markAccountUnavailable(
+      credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
+    );
+  }
   return result.response;
 }
 

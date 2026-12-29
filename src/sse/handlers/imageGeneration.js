@@ -10,6 +10,7 @@ import { providerNotWorkerSafeResponse } from "@/lib/db/providerEligibility.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
+import { storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { handleImageGenerationCore } from "open-sse/handlers/imageGenerationCore.js";
 import { getImageAdapter } from "open-sse/handlers/imageProviders/index.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -79,8 +80,20 @@ async function doHandleImageGeneration(request, body, apiKey, modelStr, settings
   if (!body.prompt) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: prompt");
 
   // Per-key access control: requested target, before combo expansion.
-  const keyAccessDenied = await enforceKeyAccess(await getKeyAccessContext(request), modelStr);
+  const access = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccess(access, modelStr);
   if (keyAccessDenied) return keyAccessDenied;
+
+  if (access?.store) {
+    const clean = storeMediaBody(access, "image", body);
+    if (clean.error) return clean.error;
+    return withReservedUnit(access, "image", modelStr, () =>
+      routeImage(clean.body, modelStr, settings, { wantsStream: false, binaryOutput, preferredConnectionId: null, apiKey, endpoint: url.pathname, prepaid: true }));
+  }
+  return routeImage(body, modelStr, settings, { wantsStream, binaryOutput, preferredConnectionId, apiKey, endpoint: url.pathname });
+}
+
+async function routeImage(body, modelStr, settings, options) {
 
   // Combo expansion: model may be a combo name → run fallback/round-robin across models
   const comboModels = await getComboModels(modelStr);
@@ -92,7 +105,7 @@ async function doHandleImageGeneration(request, body, apiKey, modelStr, settings
     return handleComboChat({
       body,
       models: comboModels,
-      handleSingleModel: (b, m) => handleSingleModelImage(b, m, { wantsStream, binaryOutput, preferredConnectionId, apiKey, endpoint: url.pathname }),
+      handleSingleModel: (b, m) => handleSingleModelImage(b, m, options),
       log,
       comboName: modelStr,
       comboStrategy,
@@ -100,10 +113,10 @@ async function doHandleImageGeneration(request, body, apiKey, modelStr, settings
     });
   }
 
-  return handleSingleModelImage(body, modelStr, { wantsStream, binaryOutput, preferredConnectionId, apiKey, endpoint: url.pathname });
+  return handleSingleModelImage(body, modelStr, options);
 }
 
-async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutput, preferredConnectionId, apiKey, endpoint } = {}) {
+async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutput, preferredConnectionId, apiKey, endpoint, prepaid } = {}) {
   const modelInfo = await getModelInfo(modelStr);
   if (!modelInfo.provider) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
 
@@ -111,7 +124,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
 
   function recordUsage(tokens = {}, connectionId) {
     return saveRequestUsage({
-      provider, model, connectionId, apiKey: apiKey || undefined, endpoint, tokens, status: "success",
+      provider, model, connectionId, apiKey: apiKey || undefined, endpoint, tokens, status: "success", prepaid,
     }).catch(() => log.warn("IMAGE", "Failed to save image usage"));
   }
 
