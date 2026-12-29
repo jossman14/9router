@@ -80,7 +80,7 @@ describe("reseller", () => {
     const stock = { tokens: 100, prefix: "own" };
     expect(stockFor({ kind: "text" }, [{ upstream: "own/a" }], stock)).toBe(100);
     expect(stockFor({ kind: "text" }, [{ upstream: "kie/b" }], stock)).toBe(Infinity);
-    expect(stockFor({ kind: "text" }, [{ upstream: "own/a" }], { ...stock, tokens: null })).toBe(Infinity);
+    expect(stockFor({ kind: "text" }, [{ upstream: "own/a" }], { ...stock, tokens: null })).toBe(0);
   });
   it("does not count the seller's own free package as sold, and stops selling what is not there", async () => {
     const stock = await import("@/lib/store/stock.js");

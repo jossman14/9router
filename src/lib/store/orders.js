@@ -27,9 +27,9 @@ export async function listPackages({ all = false } = {}) {
   return db.all(`SELECT * FROM packages ${all ? "" : "WHERE isActive = 1 AND priceIdr > 0"} ORDER BY sortOrder, priceIdr`).map(rowToPackage);
 }
 
-/** Tokens left for a package paid from the seller's own allowance; Infinity when it does not use that, or nobody knows. */
+/** Tokens left for a package paid from the seller's own allowance; Infinity when it does not use that, 0 while it is unknown. */
 export const stockFor = (pkg, usable, stock) =>
-  (pkg.kind || "text") === "text" && stock.tokens !== null && usable.some((p) => p.upstream?.startsWith(`${stock.prefix}/`)) ? stock.tokens : Infinity;
+  (pkg.kind || "text") === "text" && usable.some((p) => p.upstream?.startsWith(`${stock.prefix}/`)) ? stock.tokens ?? 0 : Infinity;
 
 /** What the shop shows: `usable` = some model accepts it, `maxQty` = how many the stock covers now. */
 export async function packagesOnSale() {

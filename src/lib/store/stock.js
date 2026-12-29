@@ -7,6 +7,7 @@ import { PACKAGE_USD_PER_M } from "./catalog.js";
 
 const HOST = "ollama.com"; // the only place this key is sent
 const TTL_MS = 10 * 60_000;
+const RETRY_MS = 60_000; // when the balance could not be read
 const MIN_PRICES = 5; // fewer rows than this: the page changed, not the offer
 let cache = { at: 0, value: null };
 let loading = null;
@@ -71,7 +72,7 @@ export const owedTokens = (db) => Number(db.get(`SELECT COALESCE(SUM(MAX(tokenQu
 
 /** Cached; an old answer is served while a new one loads, so pages never wait for it twice. */
 export async function getStock() {
-  if (Date.now() - cache.at > TTL_MS && !loading) {
+  if (Date.now() - cache.at > (cache.value?.prefix && cache.value.tokens == null ? RETRY_MS : TTL_MS) && !loading) {
     loading = load().then((value) => { cache = { at: Date.now(), value }; }, (e) => console.error("[store] stock:", e.message)).finally(() => { loading = null; });
   }
   if (!cache.value) await loading;

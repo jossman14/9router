@@ -18,9 +18,9 @@ export default function Packages() {
   return (
     <Ready source={source} what="paket">{({ packages, prices, stock, reseller }) => {
       // The same rule as the shop: a package that pays for the seller's own models needs that much in stock.
-      const short = (p) => p.kind === "text" && stock.tokens !== null && p.tokenQuota > stock.tokens
+      const short = (p) => p.kind === "text" && p.tokenQuota > (stock.tokens ?? 0)
         && prices.some((m) => m.isActive && m.upstream?.startsWith(`${stock.prefix}/`) && (p.allowedModels.length ? p.allowedModels.includes(m.model) : !m.balanceOnly));
-      const state = (p) => !p.isActive ? "Tidak dijual" : p.priceIdr === 0 ? "Hanya untuk hadiah dan kode" : short(p) ? "Belum bisa dibeli: stok kurang" : "Dijual";
+      const state = (p) => !p.isActive ? "Tidak dijual" : p.priceIdr === 0 ? "Hanya untuk hadiah dan kode" : short(p) ? `Belum bisa dibeli: ${stock.tokens === null ? "sisa stok belum terbaca" : "stok kurang"}` : "Dijual";
       return (
         <Section title="Paket" action={<Button size="lg" onClick={() => setEdit(NEW_PACKAGE)}>Tambah paket</Button>}
           note={`Tiap model memotong paket sesuai modalnya, jadi modal satu paket tetap sama model apa pun yang dipakai.${stock.tokens === null ? "" : ` Stok tokenmu sekarang sekitar ${tok(stock.tokens)}; paket yang lebih besar dari itu otomatis ditahan sampai stoknya cukup.`}`}>
