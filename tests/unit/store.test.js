@@ -52,17 +52,34 @@ describe("reseller", () => {
   const offer = (id, prefix, input, output, min = 0) => ({ id, upstream: `${prefix}/${id}`, label: id, input, output, min });
   it("sells at cost plus markup through the cheaper provider, under one name", async () => {
     const { buildRows } = await import("@/lib/store/reseller.js");
-    const rows = buildRows([offer("gpt-6.1-sol", "a", 1000, 5000, 185), offer("gpt-6-1-sol", "b", 40000, 200000), offer("x-uncensored", "a", 1, 1), offer("gratis:free", "b", 0, 0)], [], 25, 0);
+    const rows = buildRows([offer("gpt-6.1-sol", "a", 1000, 5000, 185), offer("gpt-6-1-sol", "b", 40000, 200000), offer("x-uncensored", "a", 1, 1), offer("gratis:free", "b", 0, 0)], [], 25);
     expect(rows).toMatchObject([{ model: "gpt-6-1-sol", upstream: "a/gpt-6.1-sol", inputIdr: 1250, outputIdr: 6250, minIdr: 232, balanceOnly: 1 }]);
   });
   it("prefers a provider without a minimum when a normal request falls below it", async () => {
     const { buildRows } = await import("@/lib/store/reseller.js");
-    expect(buildRows([offer("s", "a", 100, 100, 185), offer("s", "b", 200, 200)], [], 0, 0)[0].upstream).toBe("b/s");
+    expect(buildRows([offer("s", "a", 100, 100, 185), offer("s", "b", 200, 200)], [], 0)[0].upstream).toBe("b/s");
   });
   it("serves the seller's own model first and lets packages pay for it", async () => {
     const { buildRows } = await import("@/lib/store/reseller.js");
-    expect(buildRows([offer("ds-4-1", "a", 1000, 2000, 185)], ["own/ds-4.1", "own/lain"], 25, 0))
-      .toMatchObject([{ model: "ds-4-1", upstream: "own/ds-4.1", inputIdr: 1250, minIdr: 0, balanceOnly: 0 }, { model: "lain", inputIdr: 0, balanceOnly: 0 }]);
+    expect(buildRows([offer("ds-4-1", "a", 1000, 2000, 185)], [{ id: "ds-4.1", upstream: "own/ds-4.1", input: 4000, output: 8000 }], 25))
+      .toMatchObject([{ model: "ds-4-1", upstream: "own/ds-4.1", inputIdr: 5000, outputIdr: 10000, minIdr: 0, balanceOnly: 0 }]);
+    const twin = [{ id: "ds-4.1", twin: true, upstream: "own/ds-4.1", input: 4000, output: 8000 }];
+    expect(buildRows([offer("ds-4-1", "a", 1000, 2000)], twin, 25)).toMatchObject([{ upstream: "a/ds-4-1", balanceOnly: 1 }]);
+    expect(buildRows([], twin, 25)).toMatchObject([{ upstream: "own/ds-4.1", balanceOnly: 0 }]);
+  });
+  it("prices every Ollama model by its own row, at the peak rate", async () => {
+    const { ownOffers } = await import("@/lib/store/stock.js");
+    const row = (...cells) => `<tr class="x">${cells.map((c) => `<td class="y"><span>${c}</span>\n</td>`).join("")}</tr>`;
+    const html = `<table><tr><th>Model</th><th>Input</th><th>Cached</th><th>Output</th></tr>${row("ds", "$0.30", "$0.006", "$1.20")}${row("ds (Off-Peak)", "$0.15", "$0.003", "$0.60")}${row("oss:20b", "$0.07", "$0.03", "$0.30")}${row("embed", "$0.24", "–", "–")}${row("a", "$1", "$1", "$2")}${row("b", "$1", "$1", "$2")}${row("c", "$1", "$1", "$2")}</table>`;
+    expect(ownOffers(["ds", "ds:1214", "oss:20b", "embed", "baru"], html)).toEqual([{ id: "ds", twin: true, input: 0.3, output: 1.2 }, { id: "ds:1214", twin: false, input: 0.3, output: 1.2 }, { id: "oss:20b", twin: false, input: 0.07, output: 0.3 }]);
+    expect(() => ownOffers(["ds"], "<p>halaman baru</p>")).toThrow("not understood");
+  });
+  it("holds back a package that is larger than the stock", async () => {
+    const { stockFor } = await import("@/lib/store/orders.js");
+    const stock = { tokens: 100, prefix: "own" };
+    expect(stockFor({ kind: "text" }, [{ upstream: "own/a" }], stock)).toBe(100);
+    expect(stockFor({ kind: "text" }, [{ upstream: "kie/b" }], stock)).toBe(Infinity);
+    expect(stockFor({ kind: "text" }, [{ upstream: "own/a" }], { ...stock, tokens: null })).toBe(Infinity);
   });
   it("does not count the seller's own free package as sold, and stops selling what is not there", async () => {
     const stock = await import("@/lib/store/stock.js");
@@ -95,7 +112,7 @@ describe("reseller", () => {
   });
   it("estimates the stock from what a token has cost", async () => {
     const { estimate } = await import("@/lib/store/stock.js");
-    expect(estimate({ included: { balance_usd: 20 } }, { totals: { usage_usd: 2, input_tokens: 9e6, output_tokens: 1e6 } })).toMatchObject({ tokens: 100e6, usdPerM: expect.closeTo(0.2) });
+    expect(estimate({ included: { balance_usd: 20 } }, { totals: { usage_usd: 2, input_tokens: 9e6, output_tokens: 1e6 } })).toMatchObject({ tokens: 100e6 });
     expect(estimate({ included: { balance_usd: 20 } }, { totals: {} })).toBeNull();
   });
 });
@@ -1033,6 +1050,42 @@ describe("kie price list", () => {
     await config.setStoreConfig({ sellKie: false });
     await reseller.syncPrices();
     expect(rows("isActive = 1")).toEqual([]);
+  });
+
+  it("keeps a hidden model hidden and current, and brings it back only when its source offers it", async () => {
+    await reseller.syncPrices();
+    const row = (m) => rows(`model = '${m}'`)[0];
+    await reseller.setOnSale("suno-v6", false);
+    await config.setStoreConfig({ markupPct: 50 });
+    await reseller.syncPrices();
+    expect(row("suno-v6")).toMatchObject({ isActive: 0, hidden: 1, auto: 1, unitIdr: 1440 });
+    await reseller.setOnSale("suno-v6", true);
+    expect(row("suno-v6")).toMatchObject({ isActive: 1, hidden: 0, unitIdr: 1440 });
+    await reports.savePrice({ model: "suno-v6", kind: "music", unitIdr: 5 });
+    await reseller.followSource("suno-v6");
+    expect(row("suno-v6")).toMatchObject({ isActive: 1, auto: 1, unitIdr: 1440 });
+    await reseller.setOnSale("suno-v6", false);
+    await config.setStoreConfig({ sellKie: false });
+    await expect(reseller.setOnSale("suno-v6", true)).rejects.toThrow("Nyalakan dulu sumbernya");
+    expect(row("suno-v6").isActive).toBe(0);
+    await expect(reseller.setOnSale("nope", true)).rejects.toThrow("tidak ditemukan");
+  });
+
+  it("writes down the Kie balance and works out the pace", async () => {
+    const { creditHistory, kieCredit } = await import("@/lib/store/kieCredit.js");
+    db.run(`DELETE FROM storeCredit`);
+    const now = Date.parse("2026-12-29T05:00:00Z");
+    const h = creditHistory([[10, "2026-12-25T05:00:00Z"], [8, "2026-12-27T18:00:00Z"], [28, "2026-12-28T01:00:00Z"], [26, "2026-12-29T04:00:00Z"]].map(([usd, at]) => ({ usd, at })), now);
+    expect(h).toMatchObject({ usd: 26, perDay: 1, daysLeft: 26, topups: [{ usd: 20 }] });
+    expect(h.days).toHaveLength(14);
+    expect(h.days.filter((d) => d.usd)).toEqual([{ key: "2026-12-28", usd: 2 }, { key: "2026-12-29", usd: 2 }]); // Jakarta days
+    for (const c of [2000, 2000, 2000, 1000]) { credits = c; await reseller.syncPrices(); }
+    expect(db.all(`SELECT usd FROM storeCredit ORDER BY id`).map((r) => r.usd)).toEqual([10, 10, 5]);
+    expect(await kieCredit()).toMatchObject({ connected: true, failed: false, usd: 5, perDay: 5 });
+    db.run(`UPDATE storeCredit SET at = '2026-01-01T00:00:00Z' WHERE usd = 5`);
+    broken = "credit";
+    expect(await kieCredit()).toMatchObject({ failed: true, usd: 5 });
+    expect(creditHistory([])).toMatchObject({ usd: null, daysLeft: null, topups: [] });
   });
 
   it("goes off sale when Kie says the credit is gone, without a sync for every refusal", async () => {

@@ -13,7 +13,7 @@ const pick = "inline-flex h-11 items-center justify-center rounded-lg border bor
 const rough = (n) => { const step = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.floor(n / step) * step; };
 
 export default function Landing({ packages, prices, topupOpen, user, config, origin, stock }) {
-  const canBuy = config.open && config.canPay && (topupOpen || packages.some((p) => p.usable));
+  const canBuy = config.open && config.canPay && (topupOpen || packages.some((p) => p.usable && p.maxQty > 0));
   const sold = kindsOf(prices).map((k) => KIND[k].toLowerCase());
   return (
     <>
@@ -42,7 +42,7 @@ export default function Landing({ packages, prices, topupOpen, user, config, ori
           {!canBuy && <Notice tone="info">{config.open ? "Pembelian belum dibuka. Kamu sudah bisa membuat akun." : "Pembelian sedang ditutup."}</Notice>}
         </div>
 
-        <Ways packages={packages.filter((p) => p.usable)} topupOpen={topupOpen} min={config.minTopupIdr} canBuy={canBuy} />
+        <Ways packages={packages.filter((p) => p.usable && p.maxQty > 0)} topupOpen={topupOpen} min={config.minTopupIdr} canBuy={canBuy} />
         <Catalog prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} pt-20`} />
         <Start origin={origin} model={prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} autoPay={config.autoPay} href={canBuy && user ? "/beli" : user ? "/akun" : "/daftar"} user={user} />
         <Questions autoPay={config.autoPay} />

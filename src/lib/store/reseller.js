@@ -8,15 +8,14 @@ import { modelKind } from "open-sse/providers/models/schema.js";
 import { getProviderConnections, getProviderNodes } from "../localDb.js";
 import { getAdapter } from "../db/driver.js";
 import { settleVideoJob } from "./billing.js";
-import { getStoreConfig } from "./config.js";
+import { getStoreConfig, StoreError } from "./config.js";
+import { kieAccount, kieData, readKieCredit } from "./kieCredit.js";
 import { getStock } from "./stock.js";
 
 const EVERY_MS = 60 * 60_000;
 const RETRY_MS = 5 * 60_000;
 const MAX_IDR = 10_000_000; // per 1M tokens; anything above is a typo upstream
 const MAX_UNIT_IDR = 1_000_000; // per result, second or 1000 characters; same reason
-const KIE = "https://api.kie.ai";
-const USD_PER_CREDIT = 0.005;
 const KIE_MIN_USD = 0.1;
 const KIE_MAX_PAGES = 50;
 const KIE_PARALLEL = 3;
@@ -97,29 +96,24 @@ export function kieOffers(records, rate, { creditUsd = Infinity, chat = PROVIDER
 /**
  * The rows to sell. `offers`: text `{ model, upstream, label, input, output, min }` in rupiah
  * of cost per 1M tokens; media `{ kind, id, upstream, label, cost, unitPer, maxSeconds }`.
- * `own`: models from the seller's flat allowance, which win over a resold copy and may be used by packages.
+ * `own`: text offers from the seller's own account, which win over a resold copy and may be used by packages.
  */
-export function buildRows(offers, own, markup, ownCost) {
+export function buildRows(offers, own, markup) {
   const best = new Map();
-  for (const o of offers.filter(isText)) {
+  const sellable = (o) => o.input > 0 && o.output > 0 && Math.max(o.input, o.output) * (1 + markup / 100) <= MAX_IDR;
+  const resold = offers.filter((o) => isText(o) && !SKIP.test(o.id) && sellable(o));
+  // Own models come first, except a second name for one that is sold anyway: there the resold offer adds a choice.
+  const mine = new Map(own.filter((o) => sellable(o) && !(o.twin && resold.some((r) => aliasOf(r.id) === aliasOf(o.id)))).map((o) => [aliasOf(o.id), o]));
+  for (const o of resold) {
     const model = aliasOf(o.id);
-    if (SKIP.test(o.id) || !(o.input > 0) || !(o.output > 0) || Math.max(o.input, o.output) * (1 + markup / 100) > MAX_IDR) continue;
+    if (mine.has(model)) continue;
     if (!best.has(model) || typicalCost(o) < typicalCost(best.get(model))) best.set(model, o);
   }
   const perTokens = { kind: "text", unitIdr: 0, unitPer: "", maxSeconds: 0 };
-  const rows = new Map([...best].map(([model, o]) => [model, {
+  const rows = new Map([...best, ...mine].map(([model, o]) => [model, {
     ...perTokens, model, label: o.label || "", upstream: o.upstream, costInputIdr: Math.ceil(o.input), costOutputIdr: Math.ceil(o.output),
-    inputIdr: priced(o.input, markup), outputIdr: priced(o.output, markup), minIdr: priced(o.min, markup), balanceOnly: 1,
+    inputIdr: priced(o.input, markup), outputIdr: priced(o.output, markup), minIdr: priced(o.min || 0, markup), balanceOnly: mine.has(model) ? 0 : 1,
   }]));
-  for (const upstream of own) {
-    const model = aliasOf(upstream.slice(upstream.indexOf("/") + 1));
-    const market = rows.get(model);
-    const flat = priced(ownCost || 0, markup); // 0 = packages only
-    rows.set(model, {
-      ...perTokens, model, label: market?.label || "", upstream, costInputIdr: Math.ceil(ownCost || 0), costOutputIdr: Math.ceil(ownCost || 0),
-      inputIdr: market?.inputIdr ?? flat, outputIdr: market?.outputIdr ?? flat, minIdr: 0, balanceOnly: 0,
-    });
-  }
   for (const o of offers.filter((x) => !isText(x))) {
     const model = aliasOf(o.id);
     const unitIdr = priced(o.cost, markup);
@@ -174,15 +168,6 @@ async function loadProvider(name, nodes, before) {
   }
 }
 
-/** Kie answers errors with HTTP 200 and a code in the body. */
-async function kieData(path, init) {
-  const res = await fetch(`${KIE}${path}`, { ...init, signal: AbortSignal.timeout(15_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = await res.json();
-  if (json?.code !== 200) throw new Error(`code ${json?.code}: ${json?.msg}`);
-  return json.data;
-}
-
 /** The whole price list. One missing page fails the lot, so no model drops off by accident. */
 async function kiePrices() {
   const page = async (pageNum) => {
@@ -203,8 +188,6 @@ async function kiePrices() {
   }
   return records;
 }
-
-const kieAccount = async () => (await getProviderConnections({ provider: "kie" })).find((c) => c.isActive !== false && c.apiKey);
 
 /** Refund failed jobs whose customer never came back to ask. */
 async function settleKieJobs(db) {
@@ -228,9 +211,7 @@ async function loadKie(rate, before) {
   if (!key) return { name, status: "missing", offers: [] };
   let creditUsd = before?.creditUsd;
   try {
-    const credits = await kieData("/api/v1/chat/credit", { headers: { Authorization: `Bearer ${key}` } });
-    if (!Number.isFinite(credits)) throw new Error("no credit balance");
-    creditUsd = credits * USD_PER_CREDIT;
+    creditUsd = await readKieCredit(key);
     if (creditUsd < KIE_MIN_USD) return { name, prefix: name, status: "empty", creditUsd, offers: [] };
     if (!rate) throw new Error("no exchange rate");
     const records = await kiePrices();
@@ -250,21 +231,24 @@ async function sync() {
   const rate = await usdIdr(before);
   const loaded = await Promise.all(names.map((n) => (n === "kie" ? loadKie(rate, before.providers[n]) : loadProvider(n, nodes, before.providers[n]))));
   const stock = config.sellOwn ? await getStock() : null;
-  const own = stock?.models || []; // also when sold out: customers with a package still use them; createOrder stops new sales
-  const rows = buildRows(loaded.flatMap((l) => l.offers), own, config.markupPct, stock?.usdPerM ? stock.usdPerM * rate : 0);
+  // Also when sold out: customers with a package still use them; createOrder stops new sales.
+  const own = (rate && stock?.offers || []).map((o) => ({ ...o, input: o.input * rate, output: o.output * rate }));
+  const rows = buildRows(loaded.flatMap((l) => l.offers), own, config.markupPct);
 
   const at = new Date().toISOString();
   const kept = loaded.filter((l) => l.status === "failed" && l.prefix).map((l) => `${l.prefix}/`); // no answer: leave its prices as they are
+  const ownKept = stock?.prefix && !own.length ? `${stock.prefix}/` : null; // the same for the seller's own models
+  if (ownKept) kept.push(ownKept);
   db.transaction(() => {
     const existing = new Map(db.all(`SELECT model, auto, upstream FROM storePrices`).map((r) => [r.model, r]));
     for (const r of rows) {
       const old = existing.get(r.model);
-      if (old && !old.auto) continue;
+      if (old && (!old.auto || (ownKept && old.upstream?.startsWith(ownKept)))) continue;
       db.run(
         `INSERT INTO storePrices(model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, unitPer, maxSeconds, costInputIdr, costOutputIdr, upstream, balanceOnly, auto, isActive, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
          ON CONFLICT(model) DO UPDATE SET label = excluded.label, kind = excluded.kind, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr, minIdr = excluded.minIdr,
            unitIdr = excluded.unitIdr, unitPer = excluded.unitPer, maxSeconds = excluded.maxSeconds,
-           costInputIdr = excluded.costInputIdr, costOutputIdr = excluded.costOutputIdr, upstream = excluded.upstream, balanceOnly = excluded.balanceOnly, isActive = 1, updatedAt = excluded.updatedAt`,
+           costInputIdr = excluded.costInputIdr, costOutputIdr = excluded.costOutputIdr, upstream = excluded.upstream, balanceOnly = excluded.balanceOnly, isActive = 1 - COALESCE(storePrices.hidden, 0), updatedAt = excluded.updatedAt`,
         [r.model, r.label.slice(0, 80), r.kind, r.inputIdr, r.outputIdr, r.minIdr, r.unitIdr, r.unitPer, r.maxSeconds, r.costInputIdr, r.costOutputIdr, r.upstream, r.balanceOnly, at]);
     }
     const names = new Set(rows.map((r) => r.model));
@@ -329,3 +313,31 @@ export async function noteRefusal(upstream, text) {
 }
 
 export const resellerState = async () => readState(await getAdapter());
+
+/** One switch per model. An automatic row keeps following its source, on sale or not. */
+export async function setOnSale(model, on) {
+  const db = await getAdapter();
+  const row = db.get(`SELECT auto FROM storePrices WHERE model = ?`, [String(model || "")]);
+  if (!row) throw new StoreError("Model tidak ditemukan", 404);
+  if (!on || !row.auto) {
+    db.run(`UPDATE storePrices SET hidden = ?, isActive = ? WHERE model = ?`, [row.auto ? 1 : 0, on ? 1 : 0, model]);
+    return;
+  }
+  // Only the sync knows whether the source still offers it, and at what price.
+  db.run(`UPDATE storePrices SET hidden = 0 WHERE model = ?`, [model]);
+  await syncNow();
+  if (!db.get(`SELECT isActive FROM storePrices WHERE model = ?`, [model])?.isActive) throw new StoreError("Sumber model ini sedang mati atau tidak lagi menyediakannya. Nyalakan dulu sumbernya.", 409);
+}
+
+/** Undo a price typed by hand. */
+export async function followSource(model) {
+  const db = await getAdapter();
+  if (!db.run(`UPDATE storePrices SET auto = 1, hidden = 0, isFree = 0 WHERE model = ? AND upstream IS NOT NULL`, [String(model || "")]).changes) throw new StoreError("Model ini tidak punya sumber harga otomatis", 409);
+  await syncNow();
+}
+
+/** A run that starts after this call; one already under way may have read the old settings. */
+export async function syncNow() {
+  await job.running;
+  await syncPrices();
+}

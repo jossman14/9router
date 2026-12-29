@@ -1,13 +1,14 @@
-// Roughly how many tokens the seller can still deliver, and from which models.
+// The seller's own Ollama Cloud account: its models, what they cost, and roughly how many
+// tokens it can still deliver.
 // Ollama Cloud sells dollars, not tokens: what is left of the allowance, divided by
 // what a token has cost in the last seven days. An estimate, and shown as one.
-import { getCombos, getProviderConnections, getProviderNodes } from "../localDb.js";
+import { getProviderConnections, getProviderNodes } from "../localDb.js";
 import { getAdapter } from "../db/driver.js";
 
-const COMBO = "ollama_cloud";
 const HOST = "ollama.com"; // the only place this key is sent
 const TTL_MS = 10 * 60_000;
 const MIN_SAMPLE = 100_000; // fewer tokens than this say nothing about the price
+const MIN_PRICES = 5; // fewer rows than this: the page changed, not the offer
 let cache = { at: 0, value: null };
 let loading = null;
 
@@ -25,23 +26,48 @@ export function estimate(balance, usage) {
   if (!(usd >= 0) || !(t.usage_usd > 0) || tokens < MIN_SAMPLE) return null;
   const usdPerM = (t.usage_usd / tokens) * 1e6;
   const allowance = Number(balance.included.allowance_usd) || 0;
-  return { tokens: Math.floor((usd / usdPerM) * 1e6), usdPerM, share: allowance > 0 ? Math.min(1, usd / allowance) : null };
+  return { tokens: Math.floor((usd / usdPerM) * 1e6), share: allowance > 0 ? Math.min(1, usd / allowance) : null };
+}
+
+const read = async (path) => {
+  const res = await fetch(`https://${HOST}/${path}`, { signal: AbortSignal.timeout(10_000), redirect: "error" });
+  if (!res.ok) throw new Error(`${path} ${res.status}`);
+  return res;
+};
+
+/**
+ * The chat models with their list price in dollars per 1M tokens. The prices are only on the
+ * pricing page, as table rows: model, input, cached input, output. Off-peak rows are left out,
+ * so a request is never charged below its cost.
+ */
+export function ownOffers(ids, html) {
+  const prices = new Map();
+  for (const [row] of html.matchAll(/<tr[\s>][\s\S]*?<\/tr>/g)) {
+    const [name, input, , output] = [...row.matchAll(/<t[dh][\s>][\s\S]*?<\/t[dh]>/g)].map(([cell]) => cell.replace(/<[^>]*>/g, "").trim());
+    const usd = [input, output].map((v) => (/^\$\d+(\.\d+)?$/.test(v || "") ? Number(v.slice(1)) : 0));
+    if (usd[0] > 0 && usd[1] > 0) prices.set(name, { input: usd[0], output: usd[1] });
+  }
+  if (prices.size < MIN_PRICES) throw new Error("price page not understood");
+  return ids
+    // twin: this name is also listed by date, so the shop can do without it
+    .map((id) => ({ id, twin: ids.some((other) => other.startsWith(`${id}:`)), ...(prices.get(id) || prices.get(id.split(":")[0])) }))
+    .filter((o) => o.input);
 }
 
 async function load() {
-  const [combos, nodes] = await Promise.all([getCombos(), getProviderNodes()]);
-  const entries = (combos.find((c) => c.name === COMBO)?.models || []).filter((m) => typeof m === "string");
-  const node = nodes.find((n) => { try { return new URL(n.baseUrl).hostname === HOST; } catch { return false; } });
-  const models = node ? entries.filter((m) => m.startsWith(`${node.prefix}/`)) : [];
-  const key = models.length && (await getProviderConnections({ provider: node.id })).find((c) => c.isActive !== false && c.apiKey)?.apiKey;
-  if (!key) return { models, tokens: null, usdPerM: null };
-  try {
-    const [balance, usage] = await Promise.all([ask("balance", key), ask("usage", key)]);
-    return { models, tokens: null, usdPerM: null, ...estimate(balance, usage) };
-  } catch (e) {
-    console.error("[store] stock:", e.message);
-    return { ...cache.value, models };
-  }
+  const node = (await getProviderNodes()).find((n) => { try { return new URL(n.baseUrl).hostname === HOST; } catch { return false; } });
+  const key = node && (await getProviderConnections({ provider: node.id })).find((c) => c.isActive !== false && c.apiKey)?.apiKey;
+  if (!key) return { offers: [] };
+  const failed = (e) => console.error("[store] ollama:", e.message);
+  const [offers, left] = await Promise.all([
+    Promise.all([read("v1/models").then((r) => r.json()), read("pricing").then((r) => r.text())])
+      .then(([list, html]) => ownOffers(list.data.map((m) => m.id), html).map((o) => ({ ...o, upstream: `${node.prefix}/${o.id}` })))
+      .catch((e) => { failed(e); return cache.value?.offers || null; }),
+    Promise.all([ask("balance", key), ask("usage", key)])
+      .then(([balance, usage]) => estimate(balance, usage))
+      .catch((e) => { failed(e); return cache.value; }),
+  ]);
+  return { tokens: left?.tokens, share: left?.share, offers, prefix: node.prefix };
 }
 
 /** Tokens still to be delivered to customers who bought a package. */
@@ -54,8 +80,9 @@ export async function getStock() {
     loading = load().then((value) => { cache = { at: Date.now(), value }; }, (e) => console.error("[store] stock:", e.message)).finally(() => { loading = null; });
   }
   if (!cache.value) await loading;
-  const { models = [], tokens = null, usdPerM = null, share = null } = cache.value || {};
+  const { offers = null, prefix = null, tokens = null, share = null } = cache.value || {};
   // Tokens already sold are not for sale again. Free packages (the seller's own) are not a sale.
   const owed = owedTokens(await getAdapter());
-  return { models, usdPerM, share, tokens: tokens === null ? null : Math.max(0, tokens - owed) };
+  // offers: null while Ollama has not answered yet, [] without an account.
+  return { offers, prefix, share, tokens: tokens === null ? null : Math.max(0, tokens - owed) };
 }

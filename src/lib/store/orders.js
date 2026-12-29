@@ -27,6 +27,20 @@ export async function listPackages({ all = false } = {}) {
   return db.all(`SELECT * FROM packages ${all ? "" : "WHERE isActive = 1 AND priceIdr > 0"} ORDER BY sortOrder, priceIdr`).map(rowToPackage);
 }
 
+/** Tokens left for a package paid from the seller's own allowance; Infinity when it does not use that, or nobody knows. */
+export const stockFor = (pkg, usable, stock) =>
+  (pkg.kind || "text") === "text" && stock.tokens !== null && usable.some((p) => p.upstream?.startsWith(`${stock.prefix}/`)) ? stock.tokens : Infinity;
+
+/** What the shop shows: `usable` = some model accepts it, `maxQty` = how many the stock covers now. */
+export async function packagesOnSale() {
+  const [packages, stock, db] = await Promise.all([listPackages(), getStock(), getAdapter()]);
+  const prices = db.all(`SELECT * FROM storePrices WHERE isActive = 1`);
+  return packages.map((p) => {
+    const usable = usableModels(prices, p);
+    return { ...p, usable: usable.length > 0, maxQty: Math.min(MAX_QTY, Math.floor(stockFor(p, usable, stock) / p.tokenQuota)) };
+  });
+}
+
 /** Sync; call inside a transaction. `pkg` is a raw packages row. */
 export function grantPackage(db, { userId, pkg, qty, orderId }) {
   const at = nowIso();
@@ -83,8 +97,7 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
       if (!usable.length) throw new StoreError(NO_MODELS, 409);
       count = Number(qty);
       if (!Number.isInteger(count) || count < 1 || count > MAX_QTY) throw new StoreError(`Jumlah harus 1–${MAX_QTY}`);
-      const fromStock = (pkg.kind || "text") === "text" && usable.some((p) => stock.models.includes(p.upstream));
-      if (fromStock && stock.tokens !== null && pkg.tokenQuota * count > stock.tokens) throw new StoreError("Persediaan token tidak cukup untuk paket ini. Pilih jumlah lebih kecil, atau isi saldo.", 409);
+      if (pkg.tokenQuota * count > stockFor(pkg, usable, stock)) throw new StoreError("Persediaan token tidak cukup untuk paket ini. Pilih jumlah lebih kecil, atau isi saldo.", 409);
       base = Math.round((pkg.priceIdr * count * (100 - discount)) / 100);
     } else {
       if (!db.all(`SELECT * FROM storePrices WHERE isActive = 1`).some(paidFromBalance)) throw new StoreError(NO_MODELS, 409);

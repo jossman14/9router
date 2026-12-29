@@ -4,7 +4,7 @@
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
 // The fork also tracks its additional columns for pre-change backups.
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -415,8 +415,13 @@ export const TABLES = {
       costOutputIdr: "INTEGER DEFAULT 0",
       balanceOnly: "INTEGER DEFAULT 0", // not covered by a package unless it names the model
       auto: "INTEGER DEFAULT 0", // kept up to date by the price sync
+      hidden: "INTEGER DEFAULT 0", // an automatic row the seller took off sale
       updatedAt: "TEXT NOT NULL",
     },
+  },
+  // Readings of the Kie.ai balance, in dollars (src/lib/store/kieCredit.js).
+  storeCredit: {
+    columns: { id: "INTEGER PRIMARY KEY AUTOINCREMENT", usd: "REAL NOT NULL", at: "TEXT NOT NULL" },
   },
   storeUsage: {
     columns: {

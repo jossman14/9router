@@ -7,20 +7,22 @@ import { packageTerms } from "../catalog";
 import { amount as amountOf, api, field, Field, Icon, KIND, Notice, panel, rp, Segments, StoreFooter, StoreHeader, tok, unitPrice, useAction, VerifyBanner } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
-const MAX_QTY = 20;
 const card = "flex cursor-pointer rounded-2xl border border-border bg-surface has-checked:border-text-main has-checked:ring-1 has-checked:ring-text-main has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-text-main has-disabled:cursor-not-allowed has-disabled:opacity-60";
 const radio = "mt-1 size-5 shrink-0 accent-text-main";
 
+const canBuy = (p) => p.usable && p.maxQty > 0;
+
 export default function Buy({ packages, prices, topupOpen, user, config, wanted }) {
   const { busy, error, run } = useAction();
-  const sellable = packages.filter((p) => p.usable);
+  const sellable = packages.filter(canBuy);
   const asked = sellable.find((p) => p.id === wanted.paket);
   const [way, setWay] = useState(topupOpen && (wanted.saldo > 0 || !sellable.length) ? "saldo" : "paket");
   const [pkgId, setPkgId] = useState((asked || sellable[0])?.id);
-  const [qty, setQty] = useState(Math.min(MAX_QTY, Math.max(1, Math.floor(wanted.jumlah))));
+  const [picked, setQty] = useState(Math.max(1, Math.floor(wanted.jumlah)));
   const [value, setValue] = useState(String(Math.max(config.minTopupIdr, wanted.saldo || 50000)));
 
   const pkg = packages.find((p) => p.id === pkgId);
+  const qty = Math.min(picked, pkg?.maxQty || 1); // a bigger package leaves room for fewer
   const topup = Number(value) || 0;
   const full = way === "paket" ? (pkg?.priceIdr || 0) * qty : topup;
   const total = way === "paket" ? Math.round((full * (100 - (user?.discountPct || 0))) / 100) : topup;
@@ -68,12 +70,12 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
             <h2 className="hidden text-lg lg:block">Ringkasan</h2>
             <div className="flex items-center justify-between gap-3 lg:mt-4">
               <p className="min-w-0 text-sm">{way === "paket" ? pkg ? <><b className="block">{pkg.name}</b>{amountOf(pkg.kind, pkg.tokenQuota * qty)}</> : "Belum ada paket" : <b>Isi saldo</b>}</p>
-              {way === "paket" && pkg && <Stepper value={qty} onChange={setQty} name={pkg.name} />}
+              {way === "paket" && pkg && <Stepper value={qty} max={pkg.maxQty} onChange={setQty} name={pkg.name} />}
             </div>
             {total < full && <p className="mt-3 flex justify-between text-sm"><span>Potongan pelanggan setia {user.discountPct}%</span><span className="tabular-nums">-{rp(full - total)}</span></p>}
             <p className="mt-3 flex items-baseline justify-between border-t border-dashed border-border pt-3"><span className="text-sm text-text-muted">Total</span><span className="readout text-2xl" aria-live="polite">{rp(total)}</span></p>
             {error && <div className="mt-3"><Notice>{error}</Notice></div>}
-            <Button type="submit" size="lg" fullWidth className="mt-4" loading={busy} disabled={!!closed || user?.mustVerify || (way === "paket" && !pkg?.usable)}>
+            <Button type="submit" size="lg" fullWidth className="mt-4" loading={busy} disabled={!!closed || user?.mustVerify || (way === "paket" && (!pkg || !canBuy(pkg)))}>
               {!user ? "Daftar dan bayar" : user.mustVerify ? "Verifikasi email dulu" : config.autoPay ? "Bayar dengan QRIS" : "Buat pesanan"}
             </Button>
             <p className="mt-3 text-sm text-text-muted">{user ? (config.autoPay ? "Aktif otomatis setelah dibayar. Tidak diperpanjang sendiri." : "Aktif setelah pembayaran diperiksa.") : <>Sudah punya akun? <Link className="font-semibold text-text-main underline underline-offset-4" href={`/masuk?next=${encodeURIComponent(here)}`}>Masuk</Link></>}</p>
@@ -85,13 +87,13 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
   );
 }
 
-function Stepper({ value, onChange, name }) {
+function Stepper({ value, max, onChange, name }) {
   const step = "grid size-11 place-items-center rounded-lg border border-border hover:bg-surface-2 disabled:opacity-40";
   return (
     <div role="group" aria-label={`Jumlah paket ${name}`} className="flex shrink-0 items-center gap-1">
       <button type="button" className={step} aria-label="Kurangi" disabled={value <= 1} onClick={() => onChange(value - 1)}><Icon name="remove" /></button>
       <output className="w-8 text-center font-semibold tabular-nums">{value}</output>
-      <button type="button" className={step} aria-label="Tambah" disabled={value >= MAX_QTY} onClick={() => onChange(value + 1)}><Icon name="add" /></button>
+      <button type="button" className={step} aria-label="Tambah" disabled={value >= max} onClick={() => onChange(value + 1)}><Icon name="add" /></button>
     </div>
   );
 }
@@ -101,7 +103,7 @@ function PackageChoice({ packages, prices, value, onChange }) {
   const [kind, setKind] = useState(packages.find((p) => p.id === value)?.kind || kinds[0]);
   const covered = (p) => p.allowedModels.length ? p.allowedModels : prices.filter((m) => m.kind === p.kind && !m.balanceOnly).map((m) => m.label || m.model);
   const chosen = packages.find((p) => p.id === value);
-  const swap = (k) => { setKind(k); const first = packages.find((p) => p.kind === k && p.usable); if (first) onChange(first.id); };
+  const swap = (k) => { setKind(k); const first = packages.find((p) => p.kind === k && canBuy(p)); if (first) onChange(first.id); };
   return (
     <fieldset>
       <legend className="mb-3 text-lg font-bold">Pilih paket</legend>
@@ -110,16 +112,16 @@ function PackageChoice({ packages, prices, value, onChange }) {
       <div className="flex flex-col gap-3">
         {packages.filter((p) => p.kind === kind).map((p) => (
           <label key={p.id} className={`${card} gap-4 p-5`}>
-            <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!p.usable} onChange={() => onChange(p.id)} />
+            <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!canBuy(p)} onChange={() => onChange(p.id)} />
             <span className="flex min-w-0 flex-1 flex-col justify-between gap-x-6 gap-y-2 sm:flex-row">
               <span className="min-w-0"><span className="block text-sm font-semibold text-text-muted">{p.name}</span><span className="readout block text-2xl sm:text-3xl">{amountOf(p.kind, p.tokenQuota)}</span>
-                <span className="mt-1 block text-sm text-text-muted">{p.usable ? packageTerms(p) : "Belum bisa dibeli: modelnya belum dijual"}</span>{p.description && <span className="block text-sm text-text-muted">{p.description}</span>}</span>
+                <span className="mt-1 block text-sm text-text-muted">{!p.usable ? "Belum bisa dibeli: modelnya belum dijual" : p.maxQty > 0 ? packageTerms(p) : "Persediaan sekarang belum cukup untuk paket ini"}</span>{p.description && <span className="block text-sm text-text-muted">{p.description}</span>}</span>
               <span className="shrink-0 sm:text-right"><b className="block text-lg tabular-nums">{rp(p.priceIdr)}</b><span className="block text-sm text-text-muted">{unitPrice(p)}</span></span>
             </span>
           </label>
         ))}
       </div>
-      {chosen?.usable && chosen.kind === kind && <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).join(", ")}.</p>}
+      {chosen && canBuy(chosen) && chosen.kind === kind && <p className="mt-4 text-sm leading-relaxed text-text-muted"><b className="text-text-main">Bisa dipakai untuk:</b> {covered(chosen).join(", ")}.</p>}
     </fieldset>
   );
 }

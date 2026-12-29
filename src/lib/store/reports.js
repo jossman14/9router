@@ -23,7 +23,7 @@ function kindOf(value) {
 export async function listPrices({ all = false } = {}) {
   const db = await getAdapter();
   return db.all(`SELECT * FROM storePrices ${all ? "" : "WHERE isActive = 1"} ORDER BY sortOrder, balanceOnly, model`)
-    .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive, balanceOnly: !!p.balanceOnly, auto: !!p.auto }));
+    .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive, balanceOnly: !!p.balanceOnly, auto: !!p.auto, hidden: !!p.hidden }));
 }
 
 /** The price list as anyone may see it: no cost, no provider. */
@@ -142,6 +142,7 @@ export async function salesOverview() {
     customers: one(`SELECT COUNT(*) AS n FROM users`),
     balanceIdr: Math.round(one(`SELECT SUM(balanceMicro) AS n FROM users WHERE balanceMicro > 0`) / MICRO),
     openTickets: one(`SELECT COUNT(*) AS n FROM storeTickets WHERE status = 'open'`),
+    modelsOnSale: one(`SELECT COUNT(*) AS n FROM storePrices WHERE isActive = 1`),
   };
 }
 

@@ -67,7 +67,7 @@ const publicConfig = (c) => ({
 
 const publicRoutes = {
   "GET info": async () => {
-    const [config, packages, prices] = await Promise.all([getStoreConfig(), orders.listPackages(), reports.publicPrices()]);
+    const [config, packages, prices] = await Promise.all([getStoreConfig(), orders.packagesOnSale(), reports.publicPrices()]);
     return { config: publicConfig(config), packages, prices };
   },
   "POST register": async ({ request, body }) => {

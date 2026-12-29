@@ -248,12 +248,12 @@ export function Wallet({ me, reloadMe }) {
         <Link href="/beli?saldo=50000" className={`${linkBtn} mt-4`}>Isi saldo</Link>
       </section>
 
-      {!!info.data?.packages.length && (
+      {info.data?.packages.some((p) => p.usable && p.maxQty > 0) && (
         <section>
           <h2 className="text-xl">Beli paket dengan saldo</h2>
           {me.discountPct > 0 && <p className="text-sm text-text-muted">Potongan pelanggan setia {me.discountPct}% sudah dihitung.</p>}
           <ul className={`${panel} mt-3 divide-y divide-border-subtle`}>
-            {info.data.packages.map((p) => (
+            {info.data.packages.filter((p) => p.usable && p.maxQty > 0).map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-3 p-4">
                 <span className="mr-auto">{p.name}, {amountOf(p.kind, p.tokenQuota)}, {p.durationDays} hari</span>
                 <Button size="lg" variant="outline" disabled={buy.busy || balanceIdr < price(p)}

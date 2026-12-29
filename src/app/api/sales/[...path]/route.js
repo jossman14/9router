@@ -2,9 +2,10 @@
 // ALWAYS_PROTECTED, so every request here already carries a dashboard session.
 import { getCombos } from "@/lib/localDb";
 import { getStock } from "@/lib/store/stock";
-import { resellerState, syncPrices } from "@/lib/store/reseller";
+import { kieCredit } from "@/lib/store/kieCredit";
+import { followSource, resellerState, setOnSale, syncNow } from "@/lib/store/reseller";
 import { dispatch } from "@/lib/store/http";
-import { getStoreConfig, setStoreConfig } from "@/lib/store/config";
+import { getStoreConfig, manualPay, setStoreConfig } from "@/lib/store/config";
 import { markVerified, setPassword } from "@/lib/store/accounts";
 import { gatewayOn } from "@/lib/store/gateway";
 import { mailOn } from "@/lib/store/mail";
@@ -15,7 +16,10 @@ import * as tickets from "@/lib/store/tickets";
 export const dynamic = "force-dynamic";
 
 const routes = {
-  "GET overview": () => reports.salesOverview(),
+  "GET overview": async () => {
+    const [numbers, config, { rate, providers }] = await Promise.all([reports.salesOverview(), getStoreConfig(), resellerState()]);
+    return { ...numbers, rate, open: config.open, hasContact: !!config.contact, sellKie: config.sellKie, kie: providers.kie?.status || null, canPay: gatewayOn() || manualPay(config) };
+  },
   "GET orders": async ({ query }) => ({ orders: await orders.listOrders({ status: query.get("status") || undefined, limit: 200 }) }),
   "POST orders/:id/confirm": ({ id }) => orders.confirmOrder(id),
   "POST orders/:id/cancel": ({ id }) => orders.cancelOrder(id),
@@ -25,11 +29,13 @@ const routes = {
   },
   "POST resell": async ({ body: { sellOwn, sellMoyra, sellKenari, sellKie, markupPct } }) => {
     await setStoreConfig({ sellOwn, sellMoyra, sellKenari, sellKie, markupPct });
-    await syncPrices(); // one already running may have read the old settings
-    await syncPrices();
+    await syncNow();
   },
   "POST packages": async ({ body }) => ({ id: await reports.savePackage(body) }),
   "POST prices": ({ body }) => reports.savePrice(body),
+  "POST prices/sale": ({ body }) => setOnSale(body.model, body.on === true),
+  "POST prices/auto": ({ body }) => followSource(body.model),
+  "GET kie-credit": () => kieCredit(),
   "POST prices/delete": ({ body }) => reports.deletePrice(body.model),
   "GET customers": async ({ query }) => ({ customers: await reports.listCustomers(query.get("q") || "") }),
   "POST customers/:id/active": ({ id, body }) => reports.setCustomerActive(id, body.isActive === true),
