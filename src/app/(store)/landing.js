@@ -93,9 +93,9 @@ function Ways({ packages, topupOpen, min, canBuy }) {
             <p className="mt-1 text-text-muted">Jumlah token tetap dengan masa aktif. Untuk model bertanda Paket.</p>
             <ul className="mt-5 divide-y divide-border-subtle border-t border-border-subtle">
               {packages.map((p) => (
-                <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 py-5">
-                  <div className="mr-auto"><p className="readout text-2xl sm:text-3xl">{amount(p.kind, p.tokenQuota)}</p><p className="mt-1 text-sm text-text-muted">{p.name}, {packageTerms(p).toLowerCase()}</p></div>
-                  <div className="flex items-center gap-4"><p className="text-right"><b className="tabular-nums">{rp(p.priceIdr)}</b><span className="block text-xs text-text-muted">{unitPrice(p)}</span></p><Link href={`/beli?paket=${p.id}`} className={pick}>Pilih<span className="sr-only"> paket {p.name}</span></Link></div>
+                <li key={p.id} className="flex flex-col gap-x-6 gap-y-3 py-5 sm:flex-row sm:items-center">
+                  <div className="min-w-0 flex-1"><p className="readout text-2xl sm:text-3xl">{amount(p.kind, p.tokenQuota)}</p><p className="mt-1 text-sm text-text-muted">{p.name}, {packageTerms(p).toLowerCase()}</p></div>
+                  <div className="flex shrink-0 items-center justify-between gap-4"><p className="sm:text-right"><b className="tabular-nums">{rp(p.priceIdr)}</b><span className="block text-xs text-text-muted">{unitPrice(p)}</span></p><Link href={`/beli?paket=${p.id}`} className={pick}>Pilih<span className="sr-only"> paket {p.name}</span></Link></div>
                 </li>
               ))}
             </ul>

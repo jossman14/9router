@@ -19,7 +19,7 @@ function kindOf(value) {
 
 export async function listPrices({ all = false } = {}) {
   const db = await getAdapter();
-  return db.all(`SELECT * FROM storePrices ${all ? "" : "WHERE isActive = 1"} ORDER BY sortOrder, model`)
+  return db.all(`SELECT * FROM storePrices ${all ? "" : "WHERE isActive = 1"} ORDER BY sortOrder, balanceOnly, model`)
     .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive, balanceOnly: !!p.balanceOnly, auto: !!p.auto }));
 }
 

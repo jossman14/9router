@@ -111,10 +111,10 @@ function PackageChoice({ packages, prices, value, onChange }) {
         {packages.filter((p) => p.kind === kind).map((p) => (
           <label key={p.id} className={`${card} gap-4 p-5`}>
             <input type="radio" name="paket" className={radio} checked={value === p.id} disabled={!p.usable} onChange={() => onChange(p.id)} />
-            <span className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-6 gap-y-2">
+            <span className="flex min-w-0 flex-1 flex-col justify-between gap-x-6 gap-y-2 sm:flex-row">
               <span className="min-w-0"><span className="block text-sm font-semibold text-text-muted">{p.name}</span><span className="readout block text-2xl sm:text-3xl">{amountOf(p.kind, p.tokenQuota)}</span>
                 <span className="mt-1 block text-sm text-text-muted">{p.usable ? packageTerms(p) : "Belum bisa dibeli: modelnya belum dijual"}</span>{p.description && <span className="block text-sm text-text-muted">{p.description}</span>}</span>
-              <span className="sm:text-right"><b className="block text-lg tabular-nums">{rp(p.priceIdr)}</b><span className="block text-sm text-text-muted">{unitPrice(p)}</span></span>
+              <span className="shrink-0 sm:text-right"><b className="block text-lg tabular-nums">{rp(p.priceIdr)}</b><span className="block text-sm text-text-muted">{unitPrice(p)}</span></span>
             </span>
           </label>
         ))}
