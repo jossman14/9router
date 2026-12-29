@@ -78,6 +78,16 @@ export function Field({ label, hint, children }) {
   );
 }
 
+export function PasswordInput(props) {
+  const [show, setShow] = useState(false);
+  return (
+    <span className="relative block">
+      <input {...props} type={show ? "text" : "password"} className={`${field} pr-24`} />
+      <button type="button" aria-pressed={show} onClick={() => setShow(!show)} className="absolute inset-y-0 right-0 rounded-lg px-3 text-sm font-semibold text-text-muted hover:text-text-main">{show ? "Tutup" : "Lihat"}<span className="sr-only"> kata sandi</span></button>
+    </span>
+  );
+}
+
 export function Notice({ tone = "danger", children }) {
   if (!children) return null;
   const tones = { danger: "border-danger/40 text-danger", success: "border-success/40 text-success", info: "border-border text-text-main" };
@@ -152,23 +162,67 @@ export function Logo({ name, href = "/" }) {
   );
 }
 
-export function StoreHeader({ name, user, links }) {
+export function VerifyBanner({ email }) {
+  const { busy, error, run } = useAction();
+  const [sent, setSent] = useState(false);
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl bg-primary p-4 text-on-primary">
+      <div className="mr-auto min-w-0 text-sm">
+        <p className="font-bold">Verifikasi emailmu untuk mulai membeli</p>
+        <p className="break-words" role="status">{error || (sent ? "Tautan baru sudah dikirim. Cek juga folder spam." : `Buka tautan yang kami kirim ke ${email}.`)}</p>
+      </div>
+      <button type="button" disabled={busy} className="h-11 rounded-lg bg-on-primary px-5 text-sm font-semibold text-primary hover:opacity-90" onClick={() => run(async () => { await api("store/verify/send", {}); setSent(true); })}>{busy ? "Mengirim…" : "Kirim ulang"}</button>
+    </div>
+  );
+}
+
+const headLink = "flex h-11 items-center rounded-lg px-3 text-sm font-semibold hover:bg-surface-2";
+const headButton = "flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover";
+
+/** `links` are the places on this page; `action` is the one button for someone signed in. */
+export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"], next }) {
+  const back = next ? `?next=${encodeURIComponent(next)}` : "";
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-bg">
+      <a href="#isi" className="absolute left-4 top-2 z-10 -translate-y-20 rounded-lg bg-text-main px-4 py-3 text-sm font-semibold text-bg focus:translate-y-0">Langsung ke isi</a>
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-1 px-4 sm:px-6">
         <div className="mr-auto flex items-center gap-6"><Logo name={name} />
           {links && <nav aria-label="Halaman ini" className="hidden md:flex">{links.map(([href, label]) => <a key={href} href={href} className="flex h-11 items-center rounded-lg px-3 text-sm text-text-muted hover:text-text-main">{label}</a>)}</nav>}
         </div>
         <ThemeToggle className="size-11" />
-        {user ? (
-          <Link href="/akun" className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold hover:bg-surface-2">Akun saya</Link>
-        ) : (
+        {user ? <Link href={action[0]} className={headButton}>{action[1]}</Link> : (
           <>
-            <Link href="/masuk" className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold hover:bg-surface-2">Masuk</Link>
-            <Link href="/daftar" className="flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover">Daftar</Link>
+            <Link href={`/masuk${back}`} className={headLink}>Masuk</Link>
+            <Link href={`/daftar${back}`} className={headButton}>Daftar</Link>
           </>
         )}
       </div>
     </header>
   );
 }
+
+export function StoreFooter({ name, contact }) {
+  return (
+    <footer className="border-t border-border">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-8 text-sm text-text-muted sm:px-6">
+        <span className="wide mr-auto text-base text-text-main">{name}</span>
+        {contact && <span>Kontak: {contact}</span>}
+        <Link className="flex h-11 items-center underline underline-offset-4" href="/ketentuan">Ketentuan dan privasi</Link>
+      </div>
+    </footer>
+  );
+}
+
+export function Segments({ label, options, value, onChange }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap rounded-lg border border-border bg-surface p-1">
+      {options.map(([id, text]) => (
+        <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
+          className="h-10 rounded-md px-4 text-sm font-medium text-text-muted hover:text-text-main aria-pressed:bg-text-main aria-pressed:text-bg">{text}</button>
+      ))}
+    </div>
+  );
+}
+
+/** What one unit costs inside a package, so sizes can be compared. */
+export const unitPrice = (p) => p.kind === "text" ? `${rp((p.priceIdr / p.tokenQuota) * 1e6)} per juta token` : `${rp(p.priceIdr / p.tokenQuota)} per ${p.kind === "image" ? "gambar" : "video"}`;

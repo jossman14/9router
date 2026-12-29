@@ -11,7 +11,7 @@ export async function generateMetadata() {
   // The preview picture carries the default name; a renamed store goes without it.
   const images = storeName === DEFAULTS.storeName ? [{ url: "/toko/og.png", width: 1200, height: 630 }] : [];
   return {
-    title, description, metadataBase: publicUrl() ? new URL(publicUrl()) : undefined,
+    title: { default: title, template: `%s | ${storeName}` }, description, metadataBase: publicUrl() ? new URL(publicUrl()) : undefined,
     openGraph: { title, description, images, siteName: storeName, locale: "id_ID", type: "website" },
     twitter: { card: "summary_large_image", title, description, images },
   };

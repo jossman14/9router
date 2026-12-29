@@ -48,6 +48,48 @@ beforeEach(async () => {
   pkgId = await reports.savePackage({ name: "Hemat", priceIdr: 10000, tokenQuota: 1000, durationDays: 30 });
 });
 
+describe("reseller", () => {
+  const offer = (id, prefix, input, output, min = 0) => ({ id, upstream: `${prefix}/${id}`, label: id, input, output, min });
+  it("sells at cost plus markup through the cheaper provider, under one name", async () => {
+    const { buildRows } = await import("@/lib/store/reseller.js");
+    const rows = buildRows([offer("gpt-6.1-sol", "a", 1000, 5000, 185), offer("gpt-6-1-sol", "b", 40000, 200000), offer("x-uncensored", "a", 1, 1), offer("gratis:free", "b", 0, 0)], [], 25, 0);
+    expect(rows).toMatchObject([{ model: "gpt-6-1-sol", upstream: "a/gpt-6.1-sol", inputIdr: 1250, outputIdr: 6250, minIdr: 232, balanceOnly: 1 }]);
+  });
+  it("prefers a provider without a minimum when a normal request falls below it", async () => {
+    const { buildRows } = await import("@/lib/store/reseller.js");
+    expect(buildRows([offer("s", "a", 100, 100, 185), offer("s", "b", 200, 200)], [], 0, 0)[0].upstream).toBe("b/s");
+  });
+  it("serves the seller's own model first and lets packages pay for it", async () => {
+    const { buildRows } = await import("@/lib/store/reseller.js");
+    expect(buildRows([offer("ds-4-1", "a", 1000, 2000, 185)], ["own/ds-4.1", "own/lain"], 25, 0))
+      .toMatchObject([{ model: "ds-4-1", upstream: "own/ds-4.1", inputIdr: 1250, minIdr: 0, balanceOnly: 0 }, { model: "lain", inputIdr: 0, balanceOnly: 0 }]);
+  });
+  it("never lets a general package pay for a resold model, and charges the minimum from the balance", async () => {
+    db.run(`UPDATE storePrices SET balanceOnly = 1, minIdr = 200 WHERE model = 'smart'`);
+    const order = await orders.createOrder(user.id, { kind: "topup", amountIdr: 10000 });
+    await orders.confirmOrder(order.id);
+    db.run(`INSERT INTO subscriptions(id, userId, packageName, tokenQuota, kind, allowedModels, status, startedAt, expiresAt, createdAt, updatedAt) VALUES('s', ?, 'p', 1000, 'text', '[]', 'active', ?, '2999-01-01', 'x', 'x')`, [user.id, new Date().toISOString()]);
+    expect(await gate("smart")).toBe("smart");
+    const before = await balance();
+    await use(key, "smart", 10, 10);
+    expect(before - await balance()).toBe(200e6);
+    expect(db.get(`SELECT tokensUsed FROM subscriptions WHERE id = 's'`).tokensUsed).toBe(0);
+    db.run(`UPDATE users SET balanceMicro = 100000000 WHERE id = ?`, [user.id]);
+    expect(await gate("smart")).toBe(402);
+  });
+  it("refuses an order nothing on sale could use", async () => {
+    db.run(`UPDATE storePrices SET balanceOnly = 1`);
+    await expect(orders.createOrder(user.id, { kind: "package", packageId: pkgId })).rejects.toThrow("Belum bisa dibeli");
+    db.run(`DELETE FROM storePrices`);
+    await expect(orders.createOrder(user.id, { kind: "topup", amountIdr: 10000 })).rejects.toThrow("Belum bisa dibeli");
+  });
+  it("estimates the stock from what a token has cost", async () => {
+    const { estimate } = await import("@/lib/store/stock.js");
+    expect(estimate({ included: { balance_usd: 20 } }, { totals: { usage_usd: 2, input_tokens: 9e6, output_tokens: 1e6 } })).toMatchObject({ tokens: 100e6, usdPerM: expect.closeTo(0.2) });
+    expect(estimate({ included: { balance_usd: 20 } }, { totals: {} })).toBeNull();
+  });
+});
+
 const gate = async (model, pathname = "/v1/chat/completions", headers = bearer(key)) => {
   const ctx = await keyAccess.getKeyAccessContext(req(pathname, headers));
   const res = await keyAccess.enforceKeyAccess(ctx, model);
@@ -119,6 +161,7 @@ describe("charging", () => {
 
   it("ignores expired packages and packages for other models", async () => {
     db.run(`UPDATE packages SET allowedModels = '["lain"]'`);
+    await reports.savePrice({ model: "lain" });
     await orders.confirmOrder((await orders.createOrder(user.id, { kind: "package", packageId: pkgId })).id);
     expect(await gate("smart")).toBe(402);
     db.run(`UPDATE subscriptions SET allowedModels = '[]'`);

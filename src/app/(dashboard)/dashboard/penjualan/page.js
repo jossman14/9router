@@ -69,7 +69,48 @@ function Orders({ onChange }) {
 const NEW_PACKAGE = { name: "", description: "", priceIdr: 10000, tokenQuota: 10_000_000, kind: "text", weeklyQuota: 0, durationDays: 30, allowedModels: [], sortOrder: 0, isActive: true };
 const NEW_PRICE = { model: "", label: "", kind: "text", unitIdr: 0, maxSeconds: 5, inputIdr: 0, outputIdr: 0, isFree: false, isActive: true, sortOrder: 0 };
 
+const PROVIDER_STATUS = {
+  ok: ["Siap", "text-success"], empty: ["Saldo habis, modelnya tidak dijual", "text-danger"],
+  failed: ["Tidak bisa dihubungi, memakai harga terakhir", "text-danger"], missing: ["Belum tersambung di halaman Providers", "text-danger"],
+};
+
+/** Models bought from other providers and sold on: which ones, and the markup. */
+function Resell({ config, reseller, stock, onSaved }) {
+  const [form, setForm] = useState({ sellOwn: config.sellOwn, sellMoyra: config.sellMoyra, sellKenari: config.sellKenari, markupPct: config.markupPct });
+  const { busy, error, run } = useAction();
+  const row = (key, label, note) => (
+    <label className="flex items-start gap-3 py-3"><input type="checkbox" className="mt-0.5 size-5 accent-primary" checked={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.checked })} />
+      <span className="text-sm"><b>{label}</b><span className="block text-text-muted">{note}</span></span></label>
+  );
+  const status = (name) => {
+    const p = reseller.providers[name];
+    if (!p) return "Tidak dijual.";
+    const [text, tone] = PROVIDER_STATUS[p.status];
+    return <><span className={tone}>{text}</span>{p.status === "ok" && `, ${p.models} model dijual lewat sini.`}{p.status === "empty" && ". Isi ulang di sana, lalu tekan Simpan."}</>;
+  };
+  return (
+    <section>
+      <h2 className="text-lg font-semibold">Sumber model</h2>
+      <p className="max-w-prose text-sm text-text-muted">Harga jual dihitung dari tarif termahal di penyedia ditambah margin, lalu diperbarui setiap jam. Kalau satu model ada di dua tempat, yang lebih murah dipakai.</p>
+      <form className={`${panel} mt-4 grid gap-x-8 gap-y-4 p-5 sm:grid-cols-[1fr_16rem]`} onSubmit={(e) => { e.preventDefault(); run(async () => { await api("sales/resell", form); onSaved(); }); }}>
+        <div className="divide-y divide-border-subtle">
+          {row("sellOwn", "ollama_cloud", stock.tokens === null ? "Persediaan belum bisa dihitung." : `Sekitar ${tok(stock.tokens)} token tersedia${stock.usdPerM ? `, biaya rata-rata US$${stock.usdPerM.toFixed(2)} per 1 juta token` : ""}. Bisa dibayar dengan paket.`)}
+          {row("sellMoyra", "Moyra", status("moyra"))}
+          {row("sellKenari", "Kenari", status("kenari"))}
+        </div>
+        <div className="flex flex-col gap-4">
+          <Field label="Margin (%)" hint={reseller.rate ? `Kurs Moyra: ${rp(reseller.rate)} per US$1.` : undefined}><input className={field} type="number" min={0} max={300} required value={form.markupPct} onChange={(e) => setForm({ ...form, markupPct: e.target.value === "" ? "" : Number(e.target.value) })} /></Field>
+          <Button type="submit" size="lg" loading={busy}>Simpan dan perbarui harga</Button>
+          {reseller.at > 0 && <p className="text-xs text-text-muted">Terakhir diperbarui {when(new Date(reseller.at).toISOString())}.</p>}
+        </div>
+        {error && <div className="sm:col-span-2"><Notice>{error}</Notice></div>}
+      </form>
+    </section>
+  );
+}
+
 function Catalog() {
+  const [q, setQ] = useState("");
   const source = useApi("sales/catalog");
   const { busy, error, run } = useAction();
   const [price, setPrice] = useState(null);
@@ -81,12 +122,14 @@ function Catalog() {
   const kind = (obj, set) => <Field label="Jenis"><select className={field} value={obj.kind} onChange={(e) => set({ ...obj, kind: e.target.value, ...(obj.allowedModels && { allowedModels: [] }) })}>{Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>;
 
   return (
-    <Ready source={source} what="katalog">{({ packages, prices, combos }) => (
+    <Ready source={source} what="katalog">{({ packages, prices, combos, stock, reseller, config }) => (
       <div className="flex flex-col gap-12">
         <Notice>{error}</Notice>
+        {!prices.some((p) => p.isActive) && <Notice tone="info">Pembelian masih tertutup karena belum ada model yang dijual. Pilih sumber di bawah atau tambahkan model sendiri.</Notice>}
+        <Resell config={config} reseller={reseller} stock={stock} onSaved={source.reload} />
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h2 className="text-lg font-semibold">Model yang dijual</h2><p className="text-sm text-text-muted">Hanya model di daftar ini yang bisa dipakai pelanggan. Model teks dihargai per 1 juta token, gambar dan video per hasil.</p></div>
+            <div><h2 className="text-lg font-semibold">Model yang dijual</h2><p className="text-sm text-text-muted">Hanya model di daftar ini yang bisa dipakai pelanggan. Model teks dihargai per 1 juta token, gambar dan video per hasil. Model otomatis yang kamu ubah akan terkunci: harganya tidak diperbarui lagi.</p></div>
             <Button size="lg" onClick={() => setPrice(NEW_PRICE)}>Tambah model</Button>
           </div>
           {price && (
@@ -105,16 +148,17 @@ function Catalog() {
               <div className="flex gap-2 sm:col-span-2"><Button type="submit" size="lg" loading={busy}>Simpan model</Button><Button size="lg" variant="ghost" onClick={() => setPrice(null)}>Batal</Button></div>
             </form>
           )}
-          {!prices.length ? <p className="mt-4 text-text-muted">Belum ada model. Tambahkan minimal satu supaya token bisa dipakai.</p> : (
-            <ul className={`${panel} mt-4 divide-y divide-border-subtle`}>
-              {prices.map((p) => (
+          {!prices.length ? <p className="mt-4 text-text-muted">Belum ada model. Tambahkan minimal satu supaya token bisa dipakai.</p> : (<>
+            {prices.length > 10 && <input aria-label="Cari model" type="search" placeholder={`Cari di ${prices.length} model`} className={`${field} mt-4 max-w-sm`} value={q} onChange={(e) => setQ(e.target.value)} />}
+            <ul className={`${panel} mt-4 max-h-[36rem] divide-y divide-border-subtle overflow-y-auto`}>
+              {prices.filter((p) => `${p.model} ${p.label || ""} ${p.upstream || ""}`.toLowerCase().includes(q.toLowerCase())).map((p) => (
                 <li key={p.model} className="flex flex-wrap items-center gap-3 p-4 text-sm">
-                  <span className="mr-auto min-w-0 break-all"><span className="font-mono">{p.model}</span>{!p.isActive && <span className="text-text-muted"> (tidak dijual)</span>}<span className="block tabular-nums text-text-muted">{p.isFree ? "Gratis" : p.kind !== "text" ? `${KIND[p.kind]}, ${p.unitIdr ? `${rp(p.unitIdr)} per hasil` : "hanya lewat paket"}${p.kind === "video" ? `, maks. ${p.maxSeconds} detik` : ""}` : p.inputIdr + p.outputIdr === 0 ? "Hanya lewat paket" : `${rp(p.inputIdr)} input, ${rp(p.outputIdr)} output`}</span></span>
+                  <span className="mr-auto min-w-0 break-all"><span className="font-mono">{p.model}</span>{!p.isActive && <span className="text-text-muted"> (tidak dijual)</span>}<span className="block tabular-nums text-text-muted">{p.isFree ? "Gratis" : p.kind !== "text" ? `${KIND[p.kind]}, ${p.unitIdr ? `${rp(p.unitIdr)} per hasil` : "hanya lewat paket"}${p.kind === "video" ? `, maks. ${p.maxSeconds} detik` : ""}` : p.inputIdr + p.outputIdr === 0 ? "Hanya lewat paket" : `${rp(p.inputIdr)} input, ${rp(p.outputIdr)} output${p.minIdr ? `, minimal ${rp(p.minIdr)}` : ""}`}</span>{p.upstream && <span className="block tabular-nums text-text-muted">{p.auto ? "Otomatis" : "Harga dikunci"} dari {p.upstream}{p.costInputIdr > 0 && `, modal ${rp(p.costInputIdr)} dan ${rp(p.costOutputIdr)}`}</span>}</span>
                   <Button variant="outline" className="h-10" onClick={() => setPrice({ ...p, label: p.label || "", maxSeconds: p.maxSeconds || 5 })}>Ubah</Button>
-                  <Button variant="ghost" className="h-10 text-danger" disabled={busy} onClick={() => { if (confirm(`Hapus ${p.model} dari katalog?`)) save("sales/prices/delete", { model: p.model }, () => {}); }}>Hapus</Button>
+                  <Button variant="ghost" className="h-10 text-danger" disabled={busy} onClick={() => { if (confirm(p.auto ? `Hapus ${p.model}? Selama sumbernya menyala, model ini muncul lagi. Untuk menyembunyikannya, tekan Ubah lalu matikan Dijual.` : `Hapus ${p.model} dari katalog?`)) save("sales/prices/delete", { model: p.model }, () => {}); }}>Hapus</Button>
                 </li>
               ))}
-            </ul>
+            </ul></>
           )}
         </section>
         <section>
@@ -132,8 +176,9 @@ function Catalog() {
               {num(pkg, setPkg, "weeklyQuota", "Batas per minggu", pkg.weeklyQuota ? `${amountOf(pkg.kind, pkg.weeklyQuota)} tiap 7 hari sejak aktif` : "0 berarti tanpa batas mingguan.")}
               {num(pkg, setPkg, "durationDays", "Masa aktif (hari)")}
               {num(pkg, setPkg, "sortOrder", "Urutan")}
-              <fieldset className="sm:col-span-2"><legend className="text-sm font-medium">Berlaku untuk model (kosong berarti semua)</legend>
-                <div className="mt-1 flex flex-wrap gap-x-5">{prices.filter((p) => p.kind === pkg.kind).map((p) => <label key={p.model} className="flex h-10 items-center gap-2 text-sm"><input type="checkbox" className="size-5 accent-primary" checked={pkg.allowedModels.includes(p.model)} onChange={(e) => setPkg({ ...pkg, allowedModels: e.target.checked ? [...pkg.allowedModels, p.model] : pkg.allowedModels.filter((m) => m !== p.model) })} />{p.model}</label>)}</div>
+              <fieldset className="sm:col-span-2"><legend className="text-sm font-medium">Berlaku untuk model</legend>
+                <p className="text-sm text-text-muted">Kosong berarti semua modelmu sendiri. Model Moyra dan Kenari baru ikut kalau dicentang; pastikan modalnya di bawah harga token paket ini{pkg.kind === "text" && pkg.tokenQuota > 0 && ` (${rp((pkg.priceIdr / pkg.tokenQuota) * 1e6)} per 1 juta)`}.</p>
+                <div className="mt-1 flex max-h-60 flex-wrap gap-x-5 overflow-y-auto">{prices.filter((p) => p.kind === pkg.kind).map((p) => <label key={p.model} className="flex h-10 items-center gap-2 text-sm"><input type="checkbox" className="size-5 accent-primary" checked={pkg.allowedModels.includes(p.model)} onChange={(e) => setPkg({ ...pkg, allowedModels: e.target.checked ? [...pkg.allowedModels, p.model] : pkg.allowedModels.filter((m) => m !== p.model) })} />{p.model}</label>)}</div>
               </fieldset>
               {check(pkg, setPkg, "isActive", "Dijual")}
               <div className="flex gap-2 sm:col-span-2"><Button type="submit" size="lg" loading={busy}>Simpan paket</Button><Button size="lg" variant="ghost" onClick={() => setPkg(null)}>Batal</Button></div>

@@ -16,11 +16,15 @@ export const DEFAULTS = {
   loyaltyMinIdr: 0,       // lifetime spend that unlocks loyaltyPct
   loyaltyPct: 0,
   maxKeys: 10,
+  sellOwn: false,         // sell the ollama_cloud models
+  sellMoyra: false,       // resell, at cost plus markupPct
+  sellKenari: false,
+  markupPct: 25,
 };
 
 const INT_LIMITS = {
   minTopupIdr: [1000, 10_000_000], freeDailyRequests: [0, 100_000], referralPct: [0, 50],
-  loyaltyMinIdr: [0, 1_000_000_000], loyaltyPct: [0, 50], maxKeys: [1, 100],
+  loyaltyMinIdr: [0, 1_000_000_000], loyaltyPct: [0, 50], maxKeys: [1, 100], markupPct: [0, 300],
 };
 const TEXT_LIMITS = { storeName: 60, payInstructions: 1000, contact: 200, announcement: 500, signupPackageId: 60 };
 const MAX_QRIS_CHARS = 700_000;
@@ -57,7 +61,7 @@ export async function setStoreConfig(input) {
     if (!Number.isInteger(n) || n < min || n > max) throw new StoreError(`${k} harus bilangan bulat ${min}–${max}`);
     next[k] = n;
   }
-  if (input.open !== undefined) next.open = input.open === true;
+  for (const k of ["open", "sellOwn", "sellMoyra", "sellKenari"]) if (input[k] !== undefined) next[k] = input[k] === true;
   if (input.qrisImage !== undefined) {
     const img = String(input.qrisImage);
     if (img && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) throw new StoreError("Gambar QRIS harus PNG, JPG, atau WebP");

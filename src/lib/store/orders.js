@@ -5,10 +5,12 @@ import { getAdapter } from "../db/driver.js";
 import { MICRO, postLedger } from "./billing.js";
 import { createInvoice, gatewayOn, invoiceByOrder } from "./gateway.js";
 import { getStoreConfig, manualPay, StoreError } from "./config.js";
+import { paidFromBalance, usableModels } from "./catalog.js";
 
 const ORDER_TTL_MS = 24 * 3600_000;
 const GATEWAY_GRACE_MS = 10 * 60_000; // a payment made in the last seconds still needs time to arrive
 const GATEWAY_CHECK_MS = 10_000;
+const NO_MODELS = "Belum bisa dibeli: model untuk ini belum dijual.";
 const MAX_PENDING = 5;
 const MAX_QTY = 20;
 const MAX_TOPUP_IDR = 50_000_000;
@@ -75,10 +77,12 @@ export async function createOrder(userId, { kind, packageId, qty = 1, amountIdr,
     if (kind === "package") {
       pkg = db.get(`SELECT * FROM packages WHERE id = ? AND isActive = 1 AND priceIdr > 0`, [String(packageId || "")]);
       if (!pkg) throw new StoreError("Paket tidak ditemukan", 404);
+      if (!usableModels(db.all(`SELECT * FROM storePrices WHERE isActive = 1`), rowToPackage(pkg)).length) throw new StoreError(NO_MODELS, 409);
       count = Number(qty);
       if (!Number.isInteger(count) || count < 1 || count > MAX_QTY) throw new StoreError(`Jumlah harus 1–${MAX_QTY}`);
       base = Math.round((pkg.priceIdr * count * (100 - discount)) / 100);
     } else {
+      if (!db.all(`SELECT * FROM storePrices WHERE isActive = 1`).some(paidFromBalance)) throw new StoreError(NO_MODELS, 409);
       base = Number(amountIdr);
       if (!Number.isInteger(base) || base < cfg.minTopupIdr || base > MAX_TOPUP_IDR) {
         throw new StoreError(`Isi saldo ${rupiah(cfg.minTopupIdr)} sampai ${rupiah(MAX_TOPUP_IDR)}`);

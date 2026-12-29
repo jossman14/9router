@@ -4,7 +4,7 @@ export const TABS = [
   { id: "saldo", label: "Saldo", icon: "account_balance_wallet", group: "Akun" },
   { id: "kunci", label: "Kunci API", icon: "key", group: "Pakai" },
   { id: "studio", label: "Coba chat", icon: "chat", group: "Pakai" },
-  { id: "katalog", label: "Harga model", icon: "sell", group: "Pakai" },
+  { id: "katalog", label: "Model dan harga", icon: "sell", group: "Pakai" },
   { id: "pemakaian", label: "Pemakaian", icon: "bar_chart", group: "Pakai" },
   { id: "panduan", label: "Panduan", icon: "menu_book", group: "Pakai" },
   { id: "undang", label: "Undang teman", icon: "group_add", group: "Lainnya" },

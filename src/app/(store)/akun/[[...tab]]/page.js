@@ -6,6 +6,11 @@ import { TABS } from "./tabs";
 
 export const dynamic = "force-dynamic";
 
+export async function generateMetadata({ params }) {
+  const { tab } = await params;
+  return { title: TABS.find((t) => t.id === (tab?.[0] || ""))?.label };
+}
+
 export default async function Page({ params }) {
   const { tab } = await params;
   const id = tab?.[0] || "";

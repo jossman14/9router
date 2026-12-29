@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { cn } from "@/shared/utils/cn";
-import { api, Icon, Loading, LoadError, Meter, Notice, rpMicro, StoreHeader, tok, useAction, useApi } from "../../ui";
+import { api, Icon, Loading, LoadError, Meter, Notice, rpMicro, StoreHeader, tok, useApi, VerifyBanner } from "../../ui";
 import { TABS } from "./tabs";
 import { Orders, Overview, textLeft, Wallet } from "./billing";
 import { Guide, Keys, Prices, Studio, Usage } from "./usage";
@@ -24,31 +24,19 @@ function NavLink({ tab, current, badge }) {
 }
 
 function Nav({ current, me, onLogout }) {
+  // Nothing to earn by inviting while both bonuses are off.
+  const shown = TABS.filter((t) => t.id !== "undang" || current === "undang" || me?.config.referralPct > 0 || me?.config.loyaltyPct > 0);
   const groups = [...new Set(TABS.map((t) => t.group))];
   return (
     <>
       {groups.map((g) => (
         <div key={g} className="mb-5 lg:mb-3">
           <p className="px-3 pb-1 text-xs text-text-muted">{g}</p>
-          {TABS.filter((t) => t.group === g).map((t) => <NavLink key={t.id} tab={t} current={current} badge={t.id === "pesanan" ? me?.pendingOrders : 0} />)}
+          {shown.filter((t) => t.group === g).map((t) => <NavLink key={t.id} tab={t} current={current} badge={t.id === "pesanan" ? me?.pendingOrders : 0} />)}
         </div>
       ))}
       <button type="button" onClick={onLogout} className="flex h-11 w-full items-center gap-3 lg:h-9 rounded-lg px-3 text-sm text-text-muted hover:bg-surface-2 hover:text-text-main"><Icon name="logout" />Keluar</button>
     </>
-  );
-}
-
-function VerifyBanner({ email }) {
-  const { busy, error, run } = useAction();
-  const [sent, setSent] = useState(false);
-  return (
-    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl bg-primary p-4 text-on-primary">
-      <div className="mr-auto min-w-0 text-sm">
-        <p className="font-bold">Verifikasi emailmu untuk mulai membeli</p>
-        <p className="break-words" role="status">{error || (sent ? "Tautan baru sudah dikirim. Cek juga folder spam." : `Buka tautan yang kami kirim ke ${email}.`)}</p>
-      </div>
-      <button type="button" disabled={busy} className="h-11 rounded-lg bg-on-primary px-5 text-sm font-semibold text-primary hover:opacity-90" onClick={() => run(async () => { await api("store/verify/send", {}); setSent(true); })}>{busy ? "Mengirim…" : "Kirim ulang"}</button>
-    </div>
   );
 }
 
@@ -62,7 +50,7 @@ export default function Account({ tab }) {
 
   return (
     <>
-      <StoreHeader name={me?.config.storeName || "Setrum"} user />
+      <StoreHeader name={me?.config.storeName || "Setrum"} user action={["/beli", "Beli token"]} />
       <div className="mx-auto grid max-w-7xl gap-x-10 px-4 pb-28 sm:px-6 lg:grid-cols-[232px_1fr] lg:pb-16">
         <nav aria-label="Akun" className="sticky top-16 hidden max-h-[calc(100dvh-4rem)] self-start overflow-y-auto py-6 lg:block">
           {me && (
@@ -71,12 +59,11 @@ export default function Account({ tab }) {
               <p className="readout text-xl">{tok(text.left)}</p>
               <Meter left={text.left} total={text.total} label="Token paket tersisa" className="mt-2" thin />
               <p className="mt-3 text-xs text-text-muted">Saldo <span className="font-semibold tabular-nums text-text-main">{rpMicro(me.user.balanceMicro)}</span></p>
-              <Link href="/beli" className="mt-3 flex h-10 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-on-primary hover:bg-primary-hover">Isi token</Link>
             </div>
           )}
           <Nav current={tab} me={me} onLogout={logout} />
         </nav>
-        <main className="min-w-0 py-6 lg:py-8">
+        <main id="isi" className="min-w-0 py-6 lg:py-8">
           <h1 className="mb-6 text-3xl">{current.label}</h1>
           {me?.user.mustVerify && <VerifyBanner email={me.user.email} />}
           {me?.config.announcement && <div className="mb-6"><Notice tone="info">{me.config.announcement}</Notice></div>}

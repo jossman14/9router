@@ -6,6 +6,8 @@ import { getStoreConfig, manualPay, StoreError } from "@/lib/store/config";
 import * as accounts from "@/lib/store/accounts";
 import { gatewayOn, qrPng, validSignature } from "@/lib/store/gateway";
 import { mailOn } from "@/lib/store/mail";
+import { getSettings } from "@/lib/localDb";
+import { POST as adminLogin } from "@/app/api/auth/login/route";
 import * as orders from "@/lib/store/orders";
 import * as reports from "@/lib/store/reports";
 import * as tickets from "@/lib/store/tickets";
@@ -48,6 +50,15 @@ async function signIn(request, user, version) {
   return { user };
 }
 
+/** One sign-in form for everyone: the admin's address goes through the dashboard's own check and lockout. */
+async function signInAdmin(request, email, password) {
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  const res = await adminLogin(new Request(request.url, { method: "POST", headers, body: JSON.stringify({ email, password: String(password ?? "") }) }));
+  if (res.status === 429) throw new StoreError("Terlalu banyak percobaan. Coba lagi beberapa menit lagi.", 429);
+  return res.ok; // otherwise the address may still be a customer's
+}
+
 const publicConfig = (c) => ({
   open: c.open, storeName: c.storeName, contact: c.contact, announcement: c.announcement, minTopupIdr: c.minTopupIdr,
   freeDailyRequests: c.freeDailyRequests, referralPct: c.referralPct, loyaltyPct: c.loyaltyPct, loyaltyMinIdr: c.loyaltyMinIdr,
@@ -56,7 +67,7 @@ const publicConfig = (c) => ({
 
 const publicRoutes = {
   "GET info": async () => {
-    const [config, packages, prices] = await Promise.all([getStoreConfig(), orders.listPackages(), reports.listPrices()]);
+    const [config, packages, prices] = await Promise.all([getStoreConfig(), orders.listPackages(), reports.publicPrices()]);
     return { config: publicConfig(config), packages, prices };
   },
   "POST register": async ({ request, body }) => {
@@ -79,6 +90,10 @@ const publicRoutes = {
     // Someone else's failed guesses must not keep the owner out where they signed in before.
     if (!knownSignIns.has(`${ip}|${email}`)) limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
     recordFail(bucket); // before the slow hash, so parallel guesses all count
+    if (email && email === (await getSettings()).adminEmail && await signInAdmin(request, email, body.password)) {
+      recordSuccess(bucket);
+      return { admin: true };
+    }
     const { user, tokenVersion } = await accounts.loginUser(email, body.password);
     recordSuccess(bucket);
     if (knownSignIns.size > 5000) knownSignIns.clear();

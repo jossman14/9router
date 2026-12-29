@@ -4,7 +4,7 @@
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
 // The fork also tracks its additional columns for pre-change backups.
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -407,6 +407,13 @@ export const TABLES = {
       isFree: "INTEGER DEFAULT 0",
       isActive: "INTEGER DEFAULT 1",
       sortOrder: "INTEGER DEFAULT 0",
+      // Resold models (src/lib/store/reseller.js). `model` is what customers ask for, `upstream` what answers.
+      upstream: "TEXT",
+      minIdr: "INTEGER DEFAULT 0", // least charged per request, where the provider has a minimum
+      costInputIdr: "INTEGER DEFAULT 0",
+      costOutputIdr: "INTEGER DEFAULT 0",
+      balanceOnly: "INTEGER DEFAULT 0", // not covered by a package unless it names the model
+      auto: "INTEGER DEFAULT 0", // kept up to date by the price sync
       updatedAt: "TEXT NOT NULL",
     },
   },

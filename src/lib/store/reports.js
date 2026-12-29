@@ -20,8 +20,12 @@ function kindOf(value) {
 export async function listPrices({ all = false } = {}) {
   const db = await getAdapter();
   return db.all(`SELECT * FROM storePrices ${all ? "" : "WHERE isActive = 1"} ORDER BY sortOrder, model`)
-    .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive }));
+    .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive, balanceOnly: !!p.balanceOnly, auto: !!p.auto }));
 }
+
+/** The price list as anyone may see it: no cost, no provider. */
+export const publicPrices = async () => (await listPrices()).map(({ model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, maxSeconds, isFree, balanceOnly }) =>
+  ({ model, label, kind, inputIdr, outputIdr, minIdr, unitIdr, maxSeconds, isFree, balanceOnly }));
 
 export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0, kind = "text", unitIdr = 0, maxSeconds = 0 }) {
   const media = kindOf(kind) !== "text";
@@ -32,7 +36,7 @@ export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isA
     `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt, kind, unitIdr, maxSeconds) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(model) DO UPDATE SET label = excluded.label, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr,
        isFree = excluded.isFree, isActive = excluded.isActive, sortOrder = excluded.sortOrder, updatedAt = excluded.updatedAt,
-       kind = excluded.kind, unitIdr = excluded.unitIdr, maxSeconds = excluded.maxSeconds`,
+       kind = excluded.kind, unitIdr = excluded.unitIdr, maxSeconds = excluded.maxSeconds, auto = 0`, // edited by hand: the price sync leaves it alone
     [id, String(label || "").trim().slice(0, 80), int((!media && inputIdr) || 0, 0, 10_000_000, "Harga input"), int((!media && outputIdr) || 0, 0, 10_000_000, "Harga output"),
       isFree && !media ? 1 : 0, isActive ? 1 : 0, int(sortOrder || 0, -1000, 1000, "Urutan"), nowIso(),
       kind, int((media && unitIdr) || 0, 0, 10_000_000, "Harga per hasil"), kind === "video" ? int(maxSeconds, 1, 60, "Durasi maksimal") : 0]);

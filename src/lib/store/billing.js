@@ -5,6 +5,7 @@
 // No imports from the usage repo: it imports this file.
 import crypto from "node:crypto";
 import { getAdapter } from "../db/driver.js";
+import { covers } from "./catalog.js";
 import { getStoreConfig } from "./config.js";
 
 export const MICRO = 1_000_000;
@@ -42,7 +43,7 @@ function spend(db, sub, amount, at) {
     [amount, sub.weekIndex, sub.weekUsed + amount, at, sub.id]);
 }
 
-const covers = (sub, model, kind) => sub.kind === kind && (sub.models.length === 0 || sub.models.includes(model));
+const paysFor = (price, kind) => (sub) => sub.kind === kind && covers(sub.models, price);
 
 /** Start of the current day in Jakarta (UTC+7), as a UTC ISO string. */
 export function jakartaDayStart(now = Date.now()) {
@@ -66,7 +67,7 @@ export async function getStoreAllowance(userId) {
     check(requested, kind = "text") {
       if (!user?.isActive) return deny(403, "account_disabled", "Akun ini dinonaktifkan. Hubungi admin.");
       const price = models.find((m) => m.model === requested);
-      if (!price) return deny(403, "model_not_available", `Model "${requested}" tidak ada di katalog.`);
+      if (!price) return deny(403, "model_not_available", `Model "${requested}" tidak ada di daftar model.`);
       if (price.kind !== kind) return deny(400, "wrong_endpoint", `Model "${requested}" dipakai lewat ${ENDPOINTS[price.kind]}.`);
       if (price.isFree) {
         const used = db.get(
@@ -75,10 +76,10 @@ export async function getStoreAllowance(userId) {
         return used < freeDailyRequests ? { ok: true }
           : deny(429, "free_limit", `Jatah gratis ${freeDailyRequests} permintaan hari ini sudah habis.`);
       }
-      const subs = activeSubs(db, userId).filter((s) => covers(s, requested, kind));
+      const subs = activeSubs(db, userId).filter(paysFor(price, kind));
       if (subs.some((s) => s.available > 0)) return { ok: true };
       // An unpriced model is only usable through a package.
-      if (kind === "text" ? Number(user.balanceMicro) > 0 && price.inputIdr + price.outputIdr > 0
+      if (kind === "text" ? Number(user.balanceMicro) > 0 && Number(user.balanceMicro) >= price.minIdr * MICRO && price.inputIdr + price.outputIdr > 0
         : price.unitIdr > 0 && Number(user.balanceMicro) >= price.unitIdr * MICRO) return { ok: true };
       const next = subs.filter((s) => !s.expiresAt || s.weekResetsAt < s.expiresAt).map((s) => s.weekResetsAt).sort()[0];
       if (next) {
@@ -109,16 +110,22 @@ export async function holdText({ userId, model, input, output }) {
   const mine = holds.get(userId) || new Map();
   for (const [id, h] of mine) if (h.until < Date.now()) mine.delete(id);
 
-  let tokens = activeSubs(db, userId).filter((s) => covers(s, model, "text")).reduce((n, s) => n + s.available, 0);
+  let tokens = activeSubs(db, userId).filter(paysFor(price, "text")).reduce((n, s) => n + s.available, 0);
   let micro = Math.max(0, Number(db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [userId])?.balanceMicro) || 0);
   const take = (count, rate) => {
     const fromPackage = Math.min(tokens, count);
     tokens -= fromPackage;
     micro -= (count - fromPackage) * rate;
   };
-  for (const h of mine.values()) { take(h.input, h.inputIdr); take(h.output, h.outputIdr); }
+  for (const h of mine.values()) {
+    const before = micro;
+    take(h.input, h.inputIdr);
+    take(h.output, h.outputIdr);
+    if (h.minMicro) micro = Math.min(micro, before - h.minMicro);
+  }
   // An unpriced model is paid by packages only.
   if (price.inputIdr + price.outputIdr <= 0) micro = 0;
+  if (tokens <= 0 && micro < price.minIdr * MICRO) return { ok: false };
   take(input, price.inputIdr);
   const affordable = micro < 0 ? 0 : tokens + (price.outputIdr > 0 ? Math.floor(micro / price.outputIdr) : micro > 0 ? MAX_HELD_OUTPUT_TOKENS : 0);
   if (micro < 0 || affordable <= 0) return { ok: false };
@@ -126,7 +133,7 @@ export async function holdText({ userId, model, input, output }) {
   const wanted = output || DEFAULT_OUTPUT_TOKENS;
   const maxOutput = affordable < (output || MAX_HELD_OUTPUT_TOKENS) ? Math.max(MIN_OUTPUT_TOKENS, affordable) : null;
   const id = crypto.randomUUID();
-  mine.set(id, { input, output: Math.min(wanted, maxOutput ?? wanted, MAX_HELD_OUTPUT_TOKENS), inputIdr: price.inputIdr, outputIdr: price.outputIdr, until: Date.now() + HOLD_MS });
+  mine.set(id, { input, output: Math.min(wanted, maxOutput ?? wanted, MAX_HELD_OUTPUT_TOKENS), inputIdr: price.inputIdr, outputIdr: price.outputIdr, minMicro: price.minIdr * MICRO, until: Date.now() + HOLD_MS });
   holds.set(userId, mine);
   return { ok: true, maxOutput, release() { mine.delete(id); if (!mine.size && holds.get(userId) === mine) holds.delete(userId); } };
 }
@@ -155,7 +162,7 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
   let left = total;
   let costMicro = 0;
   if (!price.isFree) {
-    const subs = activeSubs(db, key.ownerId, at).filter((s) => covers(s, model, "text"));
+    const subs = activeSubs(db, key.ownerId, at).filter(paysFor(price, "text"));
     for (const s of subs) {
       if (left <= 0) break;
       const take = Math.min(left, s.available);
@@ -165,7 +172,7 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
     if (left > 0) {
       // Rp per 1M tokens × tokens = micro-rupiah, exactly. Split by the unpaid share.
       const full = promptTokens * price.inputIdr + completionTokens * price.outputIdr;
-      costMicro = Math.round((full * left) / total);
+      costMicro = Math.max(Math.round((full * left) / total), left === total ? (price.minIdr || 0) * MICRO : 0);
       const balance = Number(db.get(`SELECT balanceMicro FROM users WHERE id = ?`, [key.ownerId])?.balanceMicro) || 0;
       // The last request of a package may overshoot it a little; do not put a package-only customer in debt for that.
       if (subs.length && balance <= 0 && left <= FORGIVEN_OVERSHOOT_TOKENS) costMicro = 0;
@@ -185,7 +192,7 @@ export async function reserveMedia({ userId, keyId, model, kind }) {
     const at = new Date().toISOString();
     const price = db.get(`SELECT * FROM storePrices WHERE model = ? AND kind = ? AND isActive = 1`, [model, kind]);
     if (!price) return null;
-    const sub = activeSubs(db, userId, at).find((s) => covers(s, model, kind) && s.available > 0);
+    const sub = activeSubs(db, userId, at).find((s) => paysFor(price, kind)(s) && s.available > 0);
     const costMicro = sub ? 0 : price.unitIdr * MICRO;
     if (sub) spend(db, sub, 1, at);
     else if (!costMicro || db.run(`UPDATE users SET balanceMicro = balanceMicro - ? WHERE id = ? AND balanceMicro >= ?`, [costMicro, userId, costMicro]).changes !== 1) return null;

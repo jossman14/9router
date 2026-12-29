@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Button from "@/shared/components/Button";
-import { api, Copy, field, Field, Loading, LoadError, Notice, panel, rp, useAction, useApi, when } from "../../ui";
+import { api, Copy, field, Field, Loading, LoadError, Notice, panel, PasswordInput, rp, useAction, useApi, when } from "../../ui";
 
 export function Invite({ me }) {
   const { referralPct, loyaltyPct, loyaltyMinIdr } = me.config;
@@ -100,8 +100,8 @@ export function Settings({ me, reloadMe }) {
       </form>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); secret.run(async () => { await api("store/password", pw); setPw({ currentPassword: "", password: "" }); setMsg("Kata sandi diganti. Perangkat lain sudah dikeluarkan."); }); }}>
         <h2 className="text-xl">Ganti kata sandi</h2>
-        <Field label="Kata sandi lama"><input className={field} type="password" required autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} /></Field>
-        <Field label="Kata sandi baru" hint="Minimal 8 karakter."><input className={field} type="password" required minLength={8} maxLength={72} autoComplete="new-password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} /></Field>
+        <Field label="Kata sandi lama"><PasswordInput required autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} /></Field>
+        <Field label="Kata sandi baru" hint="Minimal 8 karakter."><PasswordInput required minLength={8} maxLength={72} autoComplete="new-password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} /></Field>
         <Notice>{secret.error}</Notice>
         <Button type="submit" size="lg" variant="secondary" loading={secret.busy}>Ganti kata sandi</Button>
       </form>

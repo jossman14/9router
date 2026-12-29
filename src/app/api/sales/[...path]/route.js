@@ -1,6 +1,8 @@
 // Admin side of the store. src/dashboardGuard.js lists /api/sales in
 // ALWAYS_PROTECTED, so every request here already carries a dashboard session.
 import { getCombos } from "@/lib/localDb";
+import { getStock } from "@/lib/store/stock";
+import { resellerState, syncPrices } from "@/lib/store/reseller";
 import { dispatch } from "@/lib/store/http";
 import { getStoreConfig, setStoreConfig } from "@/lib/store/config";
 import { markVerified, setPassword } from "@/lib/store/accounts";
@@ -18,8 +20,13 @@ const routes = {
   "POST orders/:id/confirm": ({ id }) => orders.confirmOrder(id),
   "POST orders/:id/cancel": ({ id }) => orders.cancelOrder(id),
   "GET catalog": async () => {
-    const [packages, prices, combos] = await Promise.all([orders.listPackages({ all: true }), reports.listPrices({ all: true }), getCombos()]);
-    return { packages, prices, combos: combos.map((c) => c.name) };
+    const [packages, prices, combos, stock, reseller, config] = await Promise.all([orders.listPackages({ all: true }), reports.listPrices({ all: true }), getCombos(), getStock(), resellerState(), getStoreConfig()]);
+    return { packages, prices, combos: combos.map((c) => c.name), stock, reseller, config };
+  },
+  "POST resell": async ({ body: { sellOwn, sellMoyra, sellKenari, markupPct } }) => {
+    await setStoreConfig({ sellOwn, sellMoyra, sellKenari, markupPct });
+    await syncPrices(); // one already running may have read the old settings
+    await syncPrices();
   },
   "POST packages": async ({ body }) => ({ id: await reports.savePackage(body) }),
   "POST prices": ({ body }) => reports.savePrice(body),

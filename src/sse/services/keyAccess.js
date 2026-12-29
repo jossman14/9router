@@ -39,6 +39,7 @@ import {
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getStoreAllowance } from "@/lib/store/billing.js";
+import { noteRefusal, syncPricesIfDue } from "@/lib/store/reseller.js";
 import { isSqliteMulticoreWorker } from "@/lib/db/driver.js";
 import * as log from "../utils/logger.js";
 
@@ -151,16 +152,18 @@ async function storeKeyContext(request, record, denied) {
   } else if (!denied && (pathname.includes("/v1beta") || !kind)) {
     denied = errorResponse(HTTP_STATUS.FORBIDDEN, "Endpoint ini tidak tersedia untuk kunci pelanggan.");
   }
+  syncPricesIfDue().catch(() => {}); // logs its own errors
   const allowance = await getStoreAllowance(record.ownerId);
   const ctx = {
     keyId: record.id, keyName: record.name || record.id, ownerId: record.ownerId, restricted: true, denied,
-    allow: allowance.models.map((m) => m.model), store: allowance.models, billedModel: null, _sets: null,
+    allow: allowance.models.map((m) => m.model), store: allowance.models, billedModel: null, upstream: null, _sets: null,
   };
   ctx.storeGate = (requested) => {
     if (ctx.denied) return ctx.denied;
     const check = allowance.check(requested, kind);
     if (check.ok) {
       ctx.billedModel = requested;
+      ctx.upstream = allowance.models.find((m) => m.model === requested).upstream || requested;
       return null;
     }
     log.warn("AUTH", `store: key "${ctx.keyName}" denied "${requested}" (${check.code})`);
@@ -203,6 +206,7 @@ export async function hideUpstreamError(ctx, response) {
     if (message && !/provider|credential|account|api.?key|quota|billing/i.test(message)) return errorResponse(response.status, message, headers);
     return errorResponse(response.status, "Permintaan ditolak penyedia model. Periksa isi dan parameternya.", headers);
   }
+  noteRefusal(ctx.upstream, await response.clone().text()).catch((e) => console.error("[store] reseller:", e.message));
   const busy = response.status === 429 || response.status === 503;
   return errorResponse(busy ? response.status : 502, busy ? "Model sedang penuh. Coba lagi sebentar." : "Model sedang bermasalah. Coba lagi atau pilih model lain.", headers);
 }

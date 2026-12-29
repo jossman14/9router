@@ -17,11 +17,13 @@ export const textLeft = (subs) => subs.filter((s) => s.usable && s.kind === "tex
 export function Overview({ me }) {
   const usage = useApi("store/usage?days=7");
   const { left, total } = textLeft(me.subs);
+  const balance = me.user.balanceMicro;
+  const fresh = !me.subs.length && balance <= 0;
   const days = lastDays(usage.data?.days || [], 7);
   const perDay = days.reduce((n, d) => n + d.tokens, 0) / 7;
   const steps = [
     me.config.mail && ["Verifikasi email", me.user.emailVerified, null],
-    ["Isi token atau saldo", me.subs.length > 0 || me.user.balanceMicro > 0, "/beli"],
+    ["Beli paket atau isi saldo", me.subs.length > 0 || balance !== 0, "/beli"],
     ["Buat kunci API", me.keyCount > 0, "/akun/kunci"],
     ["Kirim permintaan pertama", !!usage.data?.recent.length, "/akun/panduan"],
   ].filter(Boolean);
@@ -32,53 +34,53 @@ export function Overview({ me }) {
   return (
     <div className="flex flex-col gap-8">
       {me.pendingOrders > 0 && <Notice tone="info">{me.pendingOrders} pesanan belum dibayar. <Link className="font-semibold underline" href="/akun/pesanan">Lanjutkan pembayaran</Link></Notice>}
-      <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-        <section className="ink rounded-2xl p-6 sm:p-8">
-          <h2 className="label text-base text-text-muted">Token paket tersisa</h2>
-          <p className="readout mt-2 text-[clamp(2.75rem,9vw,4.75rem)] leading-none text-primary">{tok(left)}</p>
-          <Meter left={left} total={total} label="Token paket tersisa" className="mt-6" />
-          <p className="mt-4 text-sm text-text-muted">
-            {!total ? "Belum ada paket teks yang aktif." : perDay > 0 ? `Dari ${tok(total)}. Cukup untuk sekitar ${Math.max(1, Math.round(left / perDay)).toLocaleString("id-ID")} hari dengan pemakaian seminggu terakhir.` : `Dari ${tok(total)}.`}
-          </p>
-        </section>
-        <section className={`${panel} flex flex-col rounded-2xl p-6 sm:p-8`}>
-          <h2 className="label text-base text-text-muted">Saldo</h2>
-          <p className="readout mt-2 text-4xl">{rpMicro(me.user.balanceMicro)}</p>
-          <p className="mt-3 text-sm text-text-muted">Dipotong setelah paket habis. Tidak kedaluwarsa.</p>
-          <div className="mt-auto flex flex-wrap gap-2 pt-6"><Link href="/beli" className={linkBtn}>Isi token</Link><Link href="/akun/saldo" className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Riwayat</Link></div>
-        </section>
-      </div>
-
       {next && usage.data && (
-        <section className={`${panel} rounded-2xl p-6`}>
-          <h2 className="text-xl">Mulai dari sini</h2>
-          <ol className="mt-4 grid gap-2 sm:grid-cols-2">
+        <section className="ink rounded-2xl p-6 sm:p-8">
+          <h2 className="text-2xl">{fresh ? "Mulai dalam beberapa langkah" : "Tinggal sedikit lagi"}</h2>
+          <ol className="mt-5 flex flex-col gap-1">
             {steps.map((s) => (
-              <li key={s[0]} className={cn("flex min-h-12 items-center gap-3 rounded-lg px-3", s === next ? "bg-surface-2 font-semibold" : "text-text-muted")}>
-                <Icon name={s[1] ? "check_circle" : "radio_button_unchecked"} className={s[1] ? "text-success" : ""} />
+              <li key={s[0]} className={cn("flex min-h-13 items-center gap-3 rounded-lg px-3", s === next ? "bg-surface-2 font-semibold" : "text-text-muted")}>
+                <Icon name={s[1] ? "check_circle" : "radio_button_unchecked"} className={s[1] ? "text-primary" : ""} />
                 <span className="mr-auto">{s[0]}<span className="sr-only">{s[1] ? ", selesai" : ", belum"}</span></span>
-                {s === next && s[2] && <Link href={s[2]} className="flex h-11 items-center px-2 underline underline-offset-4">Buka</Link>}
+                {s === next && s[2] && <Link href={s[2]} className={cn(linkBtn, "h-10")}>Lanjut</Link>}
               </li>
             ))}
           </ol>
         </section>
       )}
 
-      <section>
+      {!fresh && <div className={cn("grid gap-4", total > 0 && "xl:grid-cols-[1.6fr_1fr]")}>
+        {total > 0 && <section className="ink rounded-2xl p-6 sm:p-8">
+          <h2 className="label text-base text-text-muted">Token paket tersisa</h2>
+          <p className="readout mt-2 text-[clamp(2.75rem,9vw,4.75rem)] leading-none text-primary">{tok(left)}</p>
+          <Meter left={left} total={total} label="Token paket tersisa" className="mt-6" />
+          <p className="mt-4 text-sm text-text-muted">
+            {perDay > 0 ? `Dari ${tok(total)}. Cukup untuk sekitar ${Math.max(1, Math.round(left / perDay)).toLocaleString("id-ID")} hari dengan pemakaian seminggu terakhir.` : `Dari ${tok(total)}.`}
+          </p>
+        </section>}
+        <section className={`${panel} flex flex-col rounded-2xl p-6 sm:p-8`}>
+          <h2 className="label text-base text-text-muted">Saldo</h2>
+          <p className="readout mt-2 text-4xl">{rpMicro(me.user.balanceMicro)}</p>
+          <p className="mt-3 text-sm text-text-muted">Dipakai untuk model tanpa tanda Paket, atau setelah paketmu habis. Tidak kedaluwarsa.</p>
+          <div className="mt-auto flex flex-wrap gap-2 pt-6"><Link href="/beli?saldo=50000" className={linkBtn}>Isi saldo</Link><Link href="/akun/saldo" className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Riwayat</Link></div>
+        </section>
+      </div>}
+
+      {!fresh && <section>
         <h2 className="text-xl">Paket saya</h2>
-        {!running.length && <div className="mt-4"><Empty art="kosong" title="Belum ada paket aktif">Beli paket untuk mengisi meteranmu.<Link className={linkBtn} href="/beli">Lihat paket</Link></Empty></div>}
+        {!running.length && <div className="mt-4"><Empty art="kosong" title="Belum ada paket aktif">Paket memberi token tetap dengan harga lebih mudah ditebak. Tanpa paket, permintaan memakai saldo.<Link className={linkBtn} href="/beli">Lihat paket</Link></Empty></div>}
         <ul className="mt-4 grid gap-4 md:grid-cols-2">{running.map((s) => <Sub key={s.id} sub={s} />)}</ul>
         {ended.length > 0 && (
           <details className="mt-4"><summary className="flex h-11 items-center gap-1 text-sm font-semibold"><Icon name="expand_more" />Paket yang sudah selesai ({ended.length})</summary>
             <ul className="mt-2 flex flex-col gap-1 text-sm text-text-muted">{ended.map((s) => <li key={s.id}>{s.name}, {s.tokensUsed >= s.tokenQuota ? "habis terpakai" : `berakhir ${when(s.expiresAt)}`}</li>)}</ul>
           </details>
         )}
-      </section>
+      </section>}
 
-      <section>
+      {!fresh && <section>
         <div className="flex items-baseline justify-between"><h2 className="text-xl">Token terpakai, 7 hari</h2><Link className="text-sm font-semibold underline underline-offset-4" href="/akun/pemakaian">Rincian</Link></div>
         {usage.data ? <Bars days={days} className="mt-4" /> : usage.error ? <LoadError error={usage.error} reload={usage.reload} /> : <Loading what="pemakaian" />}
-      </section>
+      </section>}
     </div>
   );
 }
@@ -110,12 +112,12 @@ export function Orders({ reloadMe }) {
   const [paid, setPaid] = useState("");
   const refresh = () => { reload(); reloadMe(); };
   if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="pesanan" />;
-  if (!data.orders.length) return <Empty art="kosong" title="Belum ada pesanan">Pilih paket atau isi saldo untuk mulai.<Link className={linkBtn} href="/beli">Isi token</Link></Empty>;
+  if (!data.orders.length) return <Empty art="kosong" title="Belum ada pesanan">Pesanan muncul di sini setelah kamu memilih paket atau mengisi saldo.<Link className={linkBtn} href="/beli">Beli token</Link></Empty>;
   const open = data.orders.filter((o) => o.status === "pending");
   const rest = data.orders.filter((o) => o.status !== "pending");
   return (
     <div className="flex flex-col gap-8">
-      {paid && <div role="status"><Empty art="lunas" title="Pembayaran masuk">{paid} sudah aktif.<Link className={linkBtn} href="/akun">Lihat meteran</Link></Empty></div>}
+      {paid && <div role="status"><Empty art="lunas" title="Pembayaran masuk">{paid} sudah aktif. Langkah berikutnya: pasang kuncimu di aplikasi.<Link className={linkBtn} href="/akun/kunci">Buka kunci API</Link></Empty></div>}
       {open.map((o) => (
         <section key={o.id} aria-label={`Pesanan ${o.packageName}`} className={`${panel} rounded-2xl p-5 sm:p-7`}>
           <OrderHead order={o} />
@@ -184,6 +186,8 @@ function AutoPay({ order, onPaid, onDone }) {
           <p className="flex justify-between text-sm"><span>Sisa waktu bayar</span><b className="tabular-nums">{clock(left)}</b></p>
           <Meter left={left} total={900} label="Sisa waktu bayar" className="mt-2" thin />
         </div>
+        <details className="text-sm"><summary className="flex h-11 items-center gap-1 font-semibold"><Icon name="expand_more" />Membayar dari ponsel ini?</summary>
+          <ol className="ml-5 list-decimal text-text-muted"><li>Tekan “Simpan gambar QRIS”.</li><li>Buka aplikasi bank atau dompet digital, pilih bayar dengan QRIS, lalu ambil gambar dari galeri.</li><li>Pastikan nominalnya {rp(order.payAmount)}, bayar, lalu kembali ke halaman ini.</li></ol></details>
         <p role="status" className="text-sm">Menunggu pembayaran. Halaman ini berubah sendiri, tidak perlu kirim bukti.</p>
         <Notice>{error}</Notice>
         <div className="flex flex-wrap gap-2"><a href={qr} download="qris.png" className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Simpan gambar QRIS</a>{cancel}</div>
@@ -241,7 +245,7 @@ export function Wallet({ me, reloadMe }) {
     <div className="flex flex-col gap-10">
       <section>
         <p className="readout text-5xl">{rpMicro(me.user.balanceMicro)}</p>
-        <Link href="/beli" className={`${linkBtn} mt-4`}>Isi saldo</Link>
+        <Link href="/beli?saldo=50000" className={`${linkBtn} mt-4`}>Isi saldo</Link>
       </section>
 
       {!!info.data?.packages.length && (
@@ -253,7 +257,7 @@ export function Wallet({ me, reloadMe }) {
               <li key={p.id} className="flex flex-wrap items-center gap-3 p-4">
                 <span className="mr-auto">{p.name}, {amountOf(p.kind, p.tokenQuota)}, {p.durationDays} hari</span>
                 <Button size="lg" variant="outline" disabled={buy.busy || balanceIdr < price(p)}
-                  onClick={() => buy.run(async () => { await api("store/orders", { kind: "package", packageId: p.id, method: "balance" }); setMsg(`Paket ${p.name} aktif.`); refresh(); })}>
+                  onClick={() => confirm(`Beli paket ${p.name} seharga ${rp(price(p))} dari saldo?`) && buy.run(async () => { await api("store/orders", { kind: "package", packageId: p.id, method: "balance" }); setMsg(`Paket ${p.name} aktif.`); refresh(); })}>
                   {balanceIdr < price(p) ? `Saldo kurang ${rp(price(p) - balanceIdr)}` : `Beli ${rp(price(p))}`}
                 </Button>
               </li>

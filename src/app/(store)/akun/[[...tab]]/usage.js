@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { Catalog } from "../../beli/shop";
+import Catalog from "../../catalog";
 import { mediaSamples, textSamples } from "../../samples";
 import { api, Copy, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
@@ -15,8 +15,13 @@ export function Keys({ reloadMe }) {
   const [shown, setShown] = useState(null);
   const act = (fn) => run(async () => { await fn(); reload(); reloadMe(); });
   if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="kunci" />;
+  const address = `${window.location.origin}/v1`;
   return (
     <div className="flex flex-col gap-6">
+      <div className={`${panel} flex flex-wrap items-center gap-3 p-4`}>
+        <div className="mr-auto min-w-0"><p className="text-sm text-text-muted">Alamat API</p><code className="break-all">{address}</code></div>
+        <Copy text={address} label="Salin alamat" /><Link className="flex h-10 items-center px-2 text-sm font-semibold underline underline-offset-4" href="/akun/panduan">Cara memasang</Link>
+      </div>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); act(async () => { const { key } = await api("store/keys", { name }); setShown(key.id); setName(""); }); }}>
         <div className="min-w-48 flex-1"><Field label="Nama kunci"><input className={field} required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder="Laptop kantor" /></Field></div>
         <Button type="submit" size="lg" loading={busy}>Buat kunci</Button>
@@ -46,7 +51,7 @@ export function Keys({ reloadMe }) {
 
 export function Prices({ me }) {
   const { data, error, reload } = useApi("store/info");
-  if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="katalog" />;
+  if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="daftar model" />;
   return <Catalog prices={data.prices} freeDaily={me.config.freeDailyRequests} heading={false} />;
 }
 
@@ -69,7 +74,7 @@ export function Studio({ reloadMe }) {
   const key = keys.data.keys.find((k) => k.isActive)?.key;
   const models = info.data.prices.filter((p) => p.kind === "text");
   if (!key) return <p className="text-text-muted">Perlu satu kunci aktif. <Link className="font-semibold underline" href="/akun/kunci">Buat kunci API</Link></p>;
-  if (!models.length) return <p className="text-text-muted">Katalog belum diisi penjual.</p>;
+  if (!models.length) return <p className="text-text-muted">Belum ada model yang dijual.</p>;
   const chosen = model || models[0].model;
 
   const send = async (e) => {
@@ -199,7 +204,7 @@ export function Guide() {
       <section>
         <h2 className="text-xl">Arti penolakan</h2>
         <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[4rem_1fr]">
-          {[["401", "Kunci salah, nonaktif, atau dikirim di tempat yang tidak didukung."], ["402", "Token paket dan saldo tidak cukup."], ["403", "Model tidak ada di katalog atau jenis layanan belum dijual."], ["429", "Terlalu cepat, atau jatah model gratis hari ini habis."]].map(([c, t]) => (
+          {[["401", "Kunci salah, nonaktif, atau dikirim di tempat yang tidak didukung."], ["402", "Token paket dan saldo tidak cukup."], ["403", "Model tidak ada di daftar atau jenis layanan belum dijual."], ["429", "Terlalu cepat, atau jatah model gratis hari ini habis."]].map(([c, t]) => (
             <div key={c} className="contents"><dt className="font-semibold tabular-nums">{c}</dt><dd className="text-text-muted">{t}</dd></div>
           ))}
         </dl>

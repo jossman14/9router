@@ -255,7 +255,10 @@ async function doHandleChat(request, clientRawRequest, setReleaseApiKey, safeRel
     }
     setReleaseApiKey(() => { hold.release(); releaseSlot(); });
   }
-  return hideUpstreamError(keyAccess, await routeChat(body, modelStr, contextMarker, { clientRawRequest, request, apiKey, settings, keyAccess, sessionId, safeReleaseApiKey }));
+  // Customers ask for the shop's name of a model; billing keeps that name, routing uses the real one.
+  const target = keyAccess?.store ? keyAccess.upstream : modelStr;
+  if (keyAccess?.store) body.model = target;
+  return hideUpstreamError(keyAccess, await routeChat(body, target, contextMarker, { clientRawRequest, request, apiKey, settings, keyAccess, sessionId, safeReleaseApiKey }));
 }
 
 async function routeChat(body, modelStr, contextMarker, context) {
