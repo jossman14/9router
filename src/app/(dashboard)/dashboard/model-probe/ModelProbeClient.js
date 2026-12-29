@@ -267,7 +267,7 @@ export default function ModelProbeClient() {
                   onClick={() => setUpstreamFormat("openai")}
                   className={cn(
                     "px-3 py-1 rounded-md transition",
-                    upstreamFormat === "openai" ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+                    upstreamFormat === "openai" ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
                   )}
                 >
                   OpenAI Chat (/chat/completions)
@@ -277,7 +277,7 @@ export default function ModelProbeClient() {
                   onClick={() => setUpstreamFormat("anthropic")}
                   className={cn(
                     "px-3 py-1 rounded-md transition",
-                    upstreamFormat === "anthropic" ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+                    upstreamFormat === "anthropic" ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
                   )}
                 >
                   Claude (/messages)
@@ -307,7 +307,7 @@ export default function ModelProbeClient() {
                 onClick={() => setMode("fast")}
                 className={cn(
                   "px-3 py-1 text-xs font-semibold rounded-md transition",
-                  mode === "fast" ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+                  mode === "fast" ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
                 )}
               >
                 ⚡ Fast Identity (20–40s)
@@ -317,7 +317,7 @@ export default function ModelProbeClient() {
                 onClick={() => setMode("full")}
                 className={cn(
                   "px-3 py-1 text-xs font-semibold rounded-md transition",
-                  mode === "full" ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+                  mode === "full" ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
                 )}
               >
                 🔬 Full Multi-layer Audit (60–180s)

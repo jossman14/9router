@@ -1,0 +1,145 @@
+// Read models for the customer area plus the admin's own writes (prices, packages, balance).
+import crypto from "node:crypto";
+import { getAdapter } from "../db/driver.js";
+import { activeSubs, jakartaDayStart, MICRO, postLedger } from "./billing.js";
+import { StoreError } from "./config.js";
+
+const nowIso = () => new Date().toISOString();
+
+function int(value, min, max, label) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new StoreError(`${label} harus bilangan bulat ${min.toLocaleString("id-ID")}–${max.toLocaleString("id-ID")}`);
+  return n;
+}
+
+export async function listPrices({ all = false } = {}) {
+  const db = await getAdapter();
+  return db.all(`SELECT * FROM storePrices ${all ? "" : "WHERE isActive = 1"} ORDER BY sortOrder, model`)
+    .map((p) => ({ ...p, isFree: !!p.isFree, isActive: !!p.isActive }));
+}
+
+export async function savePrice({ model, label, inputIdr, outputIdr, isFree, isActive = true, sortOrder = 0 }) {
+  const id = String(model || "").trim();
+  if (!id || id.length > 120) throw new StoreError("Nama model wajib diisi");
+  const db = await getAdapter();
+  db.run(
+    `INSERT INTO storePrices(model, label, inputIdr, outputIdr, isFree, isActive, sortOrder, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(model) DO UPDATE SET label = excluded.label, inputIdr = excluded.inputIdr, outputIdr = excluded.outputIdr,
+       isFree = excluded.isFree, isActive = excluded.isActive, sortOrder = excluded.sortOrder, updatedAt = excluded.updatedAt`,
+    [id, String(label || "").trim().slice(0, 80), int(inputIdr || 0, 0, 10_000_000, "Harga input"), int(outputIdr || 0, 0, 10_000_000, "Harga output"),
+      isFree ? 1 : 0, isActive ? 1 : 0, int(sortOrder || 0, -1000, 1000, "Urutan"), nowIso()]);
+}
+
+export async function deletePrice(model) {
+  const db = await getAdapter();
+  db.run(`DELETE FROM storePrices WHERE model = ?`, [String(model || "")]);
+}
+
+export async function savePackage(input) {
+  const name = String(input.name || "").trim().slice(0, 60);
+  if (!name) throw new StoreError("Nama paket wajib diisi");
+  const models = Array.isArray(input.allowedModels) ? [...new Set(input.allowedModels.map((m) => String(m).trim()).filter(Boolean))] : [];
+  const values = [name, String(input.description || "").trim().slice(0, 300), int(input.priceIdr, 0, 100_000_000, "Harga"),
+    int(input.tokenQuota, 1, 1_000_000_000_000, "Token"), JSON.stringify(models), int(input.durationDays, 1, 3650, "Masa aktif"),
+    input.isActive === false ? 0 : 1, int(input.sortOrder || 0, -1000, 1000, "Urutan"), nowIso()];
+  const db = await getAdapter();
+  if (input.id) {
+    const res = db.run(`UPDATE packages SET name = ?, description = ?, priceIdr = ?, tokenQuota = ?, allowedModels = ?, durationDays = ?, isActive = ?, sortOrder = ?, updatedAt = ? WHERE id = ?`, [...values, input.id]);
+    if (!res.changes) throw new StoreError("Paket tidak ditemukan", 404);
+    return input.id;
+  }
+  const id = crypto.randomUUID();
+  db.run(`INSERT INTO packages(name, description, priceIdr, tokenQuota, allowedModels, durationDays, isActive, sortOrder, updatedAt, id, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [...values, id, nowIso()]);
+  return id;
+}
+
+export async function customerSubs(userId) {
+  const db = await getAdapter();
+  const usable = new Set(activeSubs(db, userId).map((s) => s.id));
+  return db.all(`SELECT * FROM subscriptions WHERE userId = ? ORDER BY createdAt DESC LIMIT 50`, [userId])
+    .map((s) => ({ id: s.id, name: s.packageName, tokenQuota: s.tokenQuota, tokensUsed: s.tokensUsed, expiresAt: s.expiresAt,
+      startedAt: s.startedAt, allowedModels: JSON.parse(s.allowedModels || "[]"), usable: usable.has(s.id) }));
+}
+
+export async function customerLedger(userId) {
+  const db = await getAdapter();
+  return db.all(`SELECT id, kind, amountMicro, note, createdAt FROM storeLedger WHERE userId = ? ORDER BY createdAt DESC LIMIT 100`, [userId]);
+}
+
+export async function customerUsage(userId, days) {
+  const span = int(days, 1, 90, "Rentang hari");
+  const db = await getAdapter();
+  const from = new Date(Date.parse(jakartaDayStart()) - (span - 1) * 86_400_000).toISOString();
+  // Rows are UTC; shift by 7h so days match the customer's calendar (WIB).
+  const rows = db.all(`SELECT u.model, u.promptTokens, u.completionTokens, u.packageTokens, u.costMicro, u.createdAt, k.name AS keyName
+    FROM storeUsage u LEFT JOIN apiKeys k ON k.id = u.keyId WHERE u.userId = ? AND u.createdAt >= ? ORDER BY u.id DESC LIMIT 20000`, [userId, from]);
+  const byDay = {};
+  const byModel = {};
+  for (const r of rows) {
+    const day = new Date(Date.parse(r.createdAt) + 7 * 3600_000).toISOString().slice(0, 10);
+    for (const [map, key] of [[byDay, day], [byModel, r.model]]) {
+      const b = (map[key] ||= { key, requests: 0, tokens: 0, costMicro: 0 });
+      b.requests += 1;
+      b.tokens += r.promptTokens + r.completionTokens;
+      b.costMicro += r.costMicro;
+    }
+  }
+  return {
+    days: Object.values(byDay).sort((a, b) => a.key.localeCompare(b.key)),
+    models: Object.values(byModel).sort((a, b) => b.tokens - a.tokens),
+    recent: rows.slice(0, 50),
+  };
+}
+
+// ---- Admin
+
+export async function salesOverview() {
+  const db = await getAdapter();
+  const wib = new Date(Date.now() + 7 * 3600_000);
+  const month = new Date(Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), 1) - 7 * 3600_000).toISOString();
+  const one = (sql, params = []) => Number(db.get(sql, params)?.n) || 0;
+  return {
+    toCheck: one(`SELECT COUNT(*) AS n FROM orders WHERE status = 'pending' AND claimedAt IS NOT NULL`),
+    revenueIdr: one(`SELECT SUM(CASE WHEN payAmount > 0 THEN payAmount ELSE amountIdr END) AS n FROM orders WHERE status = 'paid' AND method = 'transfer' AND COALESCE(paidAt, updatedAt) >= ?`, [month]),
+    customers: one(`SELECT COUNT(*) AS n FROM users`),
+    balanceIdr: Math.round(one(`SELECT SUM(balanceMicro) AS n FROM users WHERE balanceMicro > 0`) / MICRO),
+    openTickets: one(`SELECT COUNT(*) AS n FROM storeTickets WHERE status = 'open'`),
+  };
+}
+
+export async function listCustomers(query = "") {
+  const db = await getAdapter();
+  const like = `%${String(query).trim().toLowerCase().replace(/[%_]/g, "")}%`;
+  return db.all(
+    `SELECT u.id, u.email, u.name, u.isActive, u.balanceMicro, u.createdAt,
+       (SELECT COALESCE(SUM(tokenQuota - tokensUsed), 0) FROM subscriptions s WHERE s.userId = u.id AND s.status = 'active' AND s.tokensUsed < s.tokenQuota AND (s.expiresAt IS NULL OR s.expiresAt > ?)) AS tokensLeft
+     FROM users u WHERE u.email LIKE ? OR LOWER(COALESCE(u.name, '')) LIKE ? ORDER BY u.createdAt DESC LIMIT 200`, [nowIso(), like, like])
+    .map((u) => ({ ...u, isActive: !!u.isActive }));
+}
+
+export async function setCustomerActive(id, isActive) {
+  const db = await getAdapter();
+  // Bumping tokenVersion signs a disabled customer out everywhere.
+  const res = db.run(`UPDATE users SET isActive = ?, tokenVersion = tokenVersion + 1, updatedAt = ? WHERE id = ?`, [isActive ? 1 : 0, nowIso(), id]);
+  if (!res.changes) throw new StoreError("Pelanggan tidak ditemukan", 404);
+}
+
+export async function adjustBalance(userId, amountIdr, note) {
+  const amount = int(amountIdr, -50_000_000, 50_000_000, "Nominal");
+  if (!amount) throw new StoreError("Nominal tidak boleh nol");
+  const db = await getAdapter();
+  db.transaction(() => {
+    if (!db.get(`SELECT id FROM users WHERE id = ?`, [userId])) throw new StoreError("Pelanggan tidak ditemukan", 404);
+    postLedger(db, { userId, kind: "adjust", refId: crypto.randomUUID(), amountMicro: amount * MICRO, note: note || "Penyesuaian admin" });
+  });
+}
+
+export async function listCodes() {
+  const db = await getAdapter();
+  return db.all(`SELECT c.*, p.name AS packageName FROM storeCodes c LEFT JOIN packages p ON p.id = c.packageId WHERE c.createdBy = 'admin' ORDER BY c.createdAt DESC LIMIT 200`);
+}
+
+export async function revokeCode(code) {
+  const db = await getAdapter();
+  db.run(`UPDATE storeCodes SET maxUses = usedCount WHERE code = ?`, [String(code || "")]);
+}

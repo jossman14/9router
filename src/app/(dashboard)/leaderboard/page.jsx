@@ -412,7 +412,7 @@ export default function LeaderboardPage() {
               onClick={() => setActiveTab("connections")}
               className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === "connections"
-                  ? "bg-primary text-primary-foreground shadow-sm"
+                  ? "bg-primary text-on-primary shadow-sm"
                   : "text-text-muted hover:text-text-main bg-surface-2"
               }`}
             >
@@ -422,7 +422,7 @@ export default function LeaderboardPage() {
               onClick={() => setActiveTab("providers")}
               className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === "providers"
-                  ? "bg-primary text-primary-foreground shadow-sm"
+                  ? "bg-primary text-on-primary shadow-sm"
                   : "text-text-muted hover:text-text-main bg-surface-2"
               }`}
             >

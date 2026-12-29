@@ -1,0 +1,42 @@
+// Admin side of the store. src/dashboardGuard.js lists /api/sales in
+// ALWAYS_PROTECTED, so every request here already carries a dashboard session.
+import { getCombos } from "@/lib/localDb";
+import { dispatch } from "@/lib/store/http";
+import { getStoreConfig, setStoreConfig } from "@/lib/store/config";
+import { setPassword } from "@/lib/store/accounts";
+import * as orders from "@/lib/store/orders";
+import * as reports from "@/lib/store/reports";
+import * as tickets from "@/lib/store/tickets";
+
+export const dynamic = "force-dynamic";
+
+const routes = {
+  "GET overview": () => reports.salesOverview(),
+  "GET orders": async ({ query }) => ({ orders: await orders.listOrders({ status: query.get("status") || undefined, limit: 200 }) }),
+  "POST orders/:id/confirm": ({ id }) => orders.confirmOrder(id),
+  "POST orders/:id/cancel": ({ id }) => orders.cancelOrder(id),
+  "GET catalog": async () => {
+    const [packages, prices, combos] = await Promise.all([orders.listPackages({ all: true }), reports.listPrices({ all: true }), getCombos()]);
+    return { packages, prices, combos: combos.map((c) => c.name) };
+  },
+  "POST packages": async ({ body }) => ({ id: await reports.savePackage(body) }),
+  "POST prices": ({ body }) => reports.savePrice(body),
+  "POST prices/delete": ({ body }) => reports.deletePrice(body.model),
+  "GET customers": async ({ query }) => ({ customers: await reports.listCustomers(query.get("q") || "") }),
+  "POST customers/:id/active": ({ id, body }) => reports.setCustomerActive(id, body.isActive === true),
+  "POST customers/:id/balance": ({ id, body }) => reports.adjustBalance(id, body.amountIdr, body.note),
+  "POST customers/:id/password": ({ id, body }) => setPassword(id, body.password),
+  "GET codes": async () => ({ codes: await reports.listCodes() }),
+  "POST codes": async ({ body }) => ({ code: await orders.createCode(body) }),
+  "POST codes/revoke": ({ body }) => reports.revokeCode(body.code),
+  "GET tickets": async () => ({ tickets: await tickets.listTickets() }),
+  "GET tickets/:id": ({ id }) => tickets.getTicket(id),
+  "POST tickets/:id": ({ id, body }) => tickets.replyTicket(id, body.body),
+  "POST tickets/:id/close": ({ id }) => tickets.closeTicket(id),
+  "GET config": () => getStoreConfig(),
+  "POST config": ({ body }) => setStoreConfig(body),
+};
+
+const handle = async (request, { params }) => dispatch(routes, request, (await params).path);
+
+export { handle as GET, handle as POST };

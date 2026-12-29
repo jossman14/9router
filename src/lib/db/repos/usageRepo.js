@@ -1,3 +1,4 @@
+import { chargeStoreUsage } from "../../store/billing.js";
 import { EventEmitter } from "events";
 import { getAdapter, isSqliteMulticoreWorker } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
@@ -438,6 +439,7 @@ export async function saveRequestUsage(entry) {
       requestedModel: entry.requestedModel,
       upstreamModel: entry.upstreamModel
     });
+    const billedModel = entry.requestedModel;
     if (entry.requestedModel) {
       entry.requestedModel = normalizeModelDisplay(entry.requestedModel, entry.provider);
     }
@@ -492,6 +494,9 @@ export async function saveRequestUsage(entry) {
           stringifyJson(tokens), stringifyJson({ requestedModel: entry.requestedModel, upstreamModel: entry.upstreamModel || undefined }),
         ]
       );
+
+      // Same transaction as the usage row: a customer is never metered without being charged.
+      chargeStoreUsage(db, { apiKey: entry.apiKey, model: billedModel, promptTokens, completionTokens, at: entry.timestamp });
 
       const dateKey = getLocalDateKey(entry.timestamp);
       const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);

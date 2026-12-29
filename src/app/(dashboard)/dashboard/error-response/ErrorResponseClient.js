@@ -296,7 +296,7 @@ export default function ErrorResponseClient() {
                     onClick={() => setPreviewTab(t.id)}
                     className={cn(
                       "flex-1 py-1 text-xs font-semibold rounded-md transition",
-                      previewTab === t.id ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+                      previewTab === t.id ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
                     )}
                   >
                     {t.label}

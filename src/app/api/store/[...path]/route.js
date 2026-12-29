@@ -1,0 +1,119 @@
+import { cookies } from "next/headers";
+import { shouldUseSecureCookie } from "@/lib/auth/dashboardSession";
+import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
+import { dispatch, json } from "@/lib/store/http";
+import { getStoreConfig, StoreError } from "@/lib/store/config";
+import * as accounts from "@/lib/store/accounts";
+import * as orders from "@/lib/store/orders";
+import * as reports from "@/lib/store/reports";
+import * as tickets from "@/lib/store/tickets";
+
+export const dynamic = "force-dynamic";
+
+const SIGNUPS_PER_HOUR = 5;
+const REDEEMS_PER_HOUR = 20;
+const NEW_KEYS_PER_HOUR = 20;
+const LOGINS_PER_IP_HOUR = 60;
+const LOGINS_PER_EMAIL_HOUR = 30; // holds even when the IP is spoofed
+const hits = new Map(); // bucket → timestamps in the last hour
+
+// ponytail: in-memory, so a restart resets it; same trade-off as loginLimiter.
+function limitPerHour(bucket, max) {
+  const now = Date.now();
+  if (hits.size > 5000) for (const [k, v] of hits) if (now - v.at(-1) > 3600_000) hits.delete(k);
+  const recent = (hits.get(bucket) || []).filter((t) => now - t < 3600_000);
+  if (recent.length >= max) throw new StoreError("Terlalu banyak percobaan. Coba lagi dalam satu jam.", 429);
+  hits.set(bucket, [...recent, now]);
+}
+
+// Cloudflare overwrites cf-connecting-ip, but anyone reaching this port directly can forge it.
+// Set STORE_TRUST_CF_IP=true only when customers arrive through Cloudflare.
+const clientIp = (request) =>
+  (process.env.STORE_TRUST_CF_IP === "true" && request.headers.get("cf-connecting-ip")) || getClientIp(request);
+
+async function signIn(request, user) {
+  (await cookies()).set(accounts.STORE_COOKIE, await accounts.createSession(user.id), {
+    httpOnly: true, secure: shouldUseSecureCookie(request), sameSite: "lax", path: "/", maxAge: accounts.SESSION_MAX_AGE,
+  });
+  return { user };
+}
+
+const publicConfig = (c) => ({
+  open: c.open, storeName: c.storeName, contact: c.contact, announcement: c.announcement, minTopupIdr: c.minTopupIdr,
+  freeDailyRequests: c.freeDailyRequests, referralPct: c.referralPct, loyaltyPct: c.loyaltyPct, loyaltyMinIdr: c.loyaltyMinIdr,
+  canPay: !!(c.qrisImage || c.payInstructions),
+});
+
+const publicRoutes = {
+  "GET info": async () => {
+    const [config, packages, prices] = await Promise.all([getStoreConfig(), orders.listPackages(), reports.listPrices()]);
+    return { config: publicConfig(config), packages, prices };
+  },
+  "POST register": async ({ request, body }) => {
+    limitPerHour(`signup:${clientIp(request)}`, SIGNUPS_PER_HOUR);
+    return signIn(request, await accounts.registerUser(body));
+  },
+  "POST login": async ({ request, body }) => {
+    const ip = clientIp(request);
+    const email = String(body.email || "").trim().toLowerCase().slice(0, 254);
+    const bucket = `store:${ip}|${email}`;
+    const lock = checkLock(bucket);
+    if (lock.locked) throw new StoreError(`Terlalu banyak percobaan. Coba lagi dalam ${lock.retryAfter} detik.`, 429);
+    limitPerHour(`login:${ip}`, LOGINS_PER_IP_HOUR);
+    limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
+    recordFail(bucket); // before the slow hash, so parallel guesses all count
+    const user = await accounts.loginUser(email, body.password);
+    recordSuccess(bucket);
+    return signIn(request, user);
+  },
+  "POST logout": async () => { (await cookies()).delete(accounts.STORE_COOKIE); },
+};
+
+const privateRoutes = {
+  "GET me": async ({ user }) => {
+    const [subs, keys, list, discountPct, config] = await Promise.all([
+      reports.customerSubs(user.id), accounts.listKeys(user.id), orders.listOrders({ userId: user.id, status: "pending" }),
+      orders.loyaltyDiscount(user.id), getStoreConfig()]);
+    return { user, subs, keyCount: keys.length, pendingOrders: list.length, discountPct, config: publicConfig(config) };
+  },
+  "PATCH me": ({ user, body }) => accounts.setName(user.id, body.name),
+  "POST password": async ({ request, user, body }) => {
+    await accounts.setPassword(user.id, body.password, String(body.currentPassword ?? ""));
+    return signIn(request, user);
+  },
+  "GET keys": async ({ user }) => ({ keys: await accounts.listKeys(user.id) }),
+  "POST keys": async ({ user, body }) => {
+    limitPerHour(`key:${user.id}`, NEW_KEYS_PER_HOUR);
+    return { key: await accounts.createKey(user.id, body.name) };
+  },
+  "PATCH keys/:id": ({ user, id, body }) => accounts.updateKey(user.id, id, { isActive: body.isActive === true }),
+  "DELETE keys/:id": ({ user, id }) => accounts.deleteKey(user.id, id),
+  "GET orders": async ({ user }) => {
+    const [list, c] = await Promise.all([orders.listOrders({ userId: user.id }), getStoreConfig()]);
+    return { orders: list, payment: { qrisImage: c.qrisImage, payInstructions: c.payInstructions, contact: c.contact } };
+  },
+  "POST orders": async ({ user, body }) => ({ order: await orders.createOrder(user.id, body) }),
+  "POST orders/:id/claim": ({ user, id, body }) => orders.claimOrder(user.id, id, body.note),
+  "POST orders/:id/cancel": ({ user, id }) => orders.cancelOrder(id, user.id),
+  "GET wallet": async ({ user }) => ({ balanceMicro: user.balanceMicro, ledger: await reports.customerLedger(user.id) }),
+  "GET usage": ({ user, query }) => reports.customerUsage(user.id, query.get("days") || 7),
+  "POST redeem": ({ user, body }) => {
+    limitPerHour(`redeem:${user.id}`, REDEEMS_PER_HOUR);
+    return orders.redeemCode(user.id, body.code);
+  },
+  "POST gift": async ({ user, body }) => ({ code: await orders.createGift(user.id, body.amountIdr) }),
+  "GET tickets": async ({ user }) => ({ tickets: await tickets.listTickets(user.id) }),
+  "POST tickets": ({ user, body }) => tickets.createTicket(user.id, body),
+  "GET tickets/:id": ({ user, id }) => tickets.getTicket(id, user.id),
+  "POST tickets/:id": ({ user, id, body }) => tickets.replyTicket(id, body.body, user.id),
+};
+
+async function handle(request, { params }) {
+  const { path } = await params;
+  if (publicRoutes[`${request.method} ${path.join("/")}`]) return dispatch(publicRoutes, request, path);
+  const user = await accounts.readSession((await cookies()).get(accounts.STORE_COOKIE)?.value);
+  if (!user) return json({ error: "Silakan masuk dulu" }, 401);
+  return dispatch(privateRoutes, request, path, { user });
+}
+
+export { handle as GET, handle as POST, handle as PATCH, handle as DELETE };

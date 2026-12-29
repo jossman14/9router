@@ -38,6 +38,8 @@ import {
 } from "@/shared/constants/keyAccess.js";
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { getStoreAllowance } from "@/lib/store/billing.js";
+import { isSqliteMulticoreWorker } from "@/lib/db/driver.js";
 import * as log from "../utils/logger.js";
 
 const lower = (s) => String(s).toLowerCase();
@@ -107,6 +109,7 @@ export async function getKeyAccessContext(request) {
   const record = await getApiKeyByKey(apiKey);
   if (!record) return null;
   const denied = await checkKeyLimits(record);
+  if (record.ownerId) return storeKeyContext(request, record, denied);
   const restricted = !!record.access?.restricted;
   if (!restricted && !denied) return null;
   return {
@@ -117,6 +120,48 @@ export async function getKeyAccessContext(request) {
     allow: record.access?.allow || [],
     _sets: null,
   };
+}
+
+// Only metered text endpoints. Anything else (images, audio, video, search, fetch,
+// Gemini-native) records no tokens, so a sold key must not reach it.
+const STORE_PATHS = /\/(chat\/completions|api\/chat|messages|responses|responses\/compact|embeddings|models)\/?$/;
+
+/**
+ * A key sold to a store customer. The model must be on the price list by its exact
+ * name and the customer must have something to pay with; `billedModel` is what
+ * usage is charged under.
+ */
+async function storeKeyContext(request, record, denied) {
+  const { pathname } = new URL(request.url);
+  const bearer = request.headers.get("Authorization");
+  // Handlers meter only the key from these two headers; accepting it anywhere else would be free use.
+  const metered = (bearer?.startsWith("Bearer ") ? bearer.slice(7) : request.headers.get("x-api-key")) === record.key;
+  // Workers hand usage to another process, which does not bill customers.
+  if (isSqliteMulticoreWorker()) {
+    denied = errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, "Kunci pelanggan belum didukung pada mode multicore.");
+  } else if (!denied && !record.isActive) {
+    denied = errorResponse(HTTP_STATUS.UNAUTHORIZED, "Kunci API ini tidak aktif.");
+  } else if (!denied && !metered) {
+    denied = errorResponse(HTTP_STATUS.UNAUTHORIZED, "Kirim kunci API lewat header Authorization: Bearer atau x-api-key.");
+  } else if (!denied && (pathname.includes("/v1beta") || !STORE_PATHS.test(pathname))) {
+    denied = errorResponse(HTTP_STATUS.FORBIDDEN, "Endpoint ini tidak tersedia untuk kunci pelanggan.");
+  }
+  const allowance = await getStoreAllowance(record.ownerId);
+  const ctx = {
+    keyId: record.id, keyName: record.name || record.id, restricted: true, denied,
+    allow: allowance.models.map((m) => m.model), store: allowance.models, billedModel: null, _sets: null,
+  };
+  ctx.storeGate = (requested) => {
+    if (ctx.denied) return ctx.denied;
+    const check = allowance.check(requested);
+    if (check.ok) {
+      ctx.billedModel = requested;
+      return null;
+    }
+    log.warn("AUTH", `store: key "${ctx.keyName}" denied "${requested}" (${check.code})`);
+    return keyLimitResponse(check.status, check.status === 402 ? "insufficient_quota" : "permission_error", check.code, check.message);
+  };
+  return ctx;
 }
 
 // Resolve the allow list once per request: combo names, resolved model ids,
@@ -168,6 +213,7 @@ export async function isRestrictedKeyModelAllowed(ctx, requested) {
  */
 export async function enforceKeyAccess(ctx, requested) {
   if (!ctx) return null;
+  if (ctx.storeGate) return ctx.storeGate(requested);
   if (ctx.denied) return ctx.denied;
   if (!ctx.restricted) return null;
   return await isRestrictedKeyModelAllowed(ctx, requested)
@@ -183,6 +229,7 @@ export async function enforceKeyAccess(ctx, requested) {
  */
 export async function enforceKeyAccessResolved(ctx, requested, provider, model) {
   if (!ctx) return null;
+  if (ctx.storeGate) return ctx.storeGate(requested);
   if (ctx.denied) return ctx.denied;
   if (!ctx.restricted) return null;
   const label = requested || (provider ? `${provider}/${model ?? ""}` : "");
@@ -197,6 +244,7 @@ export async function enforceKeyAccessResolved(ctx, requested, provider, model) 
  */
 export async function enforceKeyAccessProvider(ctx, requested, comboModels) {
   if (!ctx) return null;
+  if (ctx.storeGate) return ctx.storeGate(requested);
   if (ctx.denied) return ctx.denied;
   if (!ctx.restricted) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
@@ -215,6 +263,7 @@ export async function enforceKeyAccessProvider(ctx, requested, comboModels) {
  */
 export async function filterAdapterModels(ctx, augmented, original) {
   if (!ctx?.restricted || !Array.isArray(augmented)) return augmented;
+  if (ctx.store) return original; // billed at the requested model's price, so never swap in another
   const keep = new Set(original || []);
   const out = [];
   for (const m of augmented) {
@@ -227,6 +276,7 @@ export async function filterAdapterModels(ctx, augmented, original) {
 /** /v1/models: a restricted key sees only the combos and models it may call. */
 export async function filterModelsListForKey(ctx, list) {
   if (!ctx?.restricted || !Array.isArray(list)) return list;
+  if (ctx.store) return ctx.store.map((m) => ({ id: m.model, object: "model", created: 0, owned_by: "store" }));
   const sets = await getAllowSets(ctx);
   const out = [];
   for (const entry of list) {

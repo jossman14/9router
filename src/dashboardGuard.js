@@ -31,6 +31,8 @@ const PUBLIC_API_PATHS = [
   "/api/auth/saml",
   "/api/version",
   "/api/settings/require-login",
+  // Customer store: every private route checks its own store session.
+  "/api/store",
 ];
 
 // Public top-level prefixes (LLM API endpoints with their own API key auth).
@@ -39,6 +41,7 @@ const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/v2", "/ap
 
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [
+  "/api/sales",
   "/api/shutdown",
   "/api/settings/database",
   "/api/version/shutdown",

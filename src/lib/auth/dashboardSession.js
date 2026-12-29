@@ -46,6 +46,12 @@ function loadJwtSecret() {
 
 const SECRET = new TextEncoder().encode(loadJwtSecret());
 
+// Key for a session type that must NOT be accepted as a dashboard login: any token
+// signed with SECRET itself is an admin session (see verifyDashboardAuthToken).
+export function deriveSessionSecret(label) {
+  return crypto.createHmac("sha256", SECRET).update(label).digest();
+}
+
 export function shouldUseSecureCookie(request) {
   const forceSecureCookie = process.env.AUTH_COOKIE_SECURE === "true";
   const forwardedProto = request?.headers?.get?.("x-forwarded-proto");

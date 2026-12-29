@@ -633,7 +633,7 @@ export default function CombosPage() {
                 onClick={() => setSelectedStrategy(tab.id)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                   selectedStrategy === tab.id
-                    ? "bg-primary text-primary-foreground shadow-sm"
+                    ? "bg-primary text-on-primary shadow-sm"
                     : "text-text-muted hover:text-text-main hover:bg-surface-3/50"
                 }`}
               >
@@ -641,7 +641,7 @@ export default function CombosPage() {
                 <span
                   className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
                     selectedStrategy === tab.id
-                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      ? "bg-on-primary/20 text-on-primary"
                       : "bg-surface-3 text-text-muted"
                   }`}
                 >

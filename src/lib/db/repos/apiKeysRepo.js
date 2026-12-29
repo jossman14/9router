@@ -5,6 +5,10 @@ import { keyAccessFromColumns, keyAccessToColumns } from "../../../shared/utils/
 import { KEY_ACCESS_UNRESTRICTED } from "../../../shared/constants/keyAccess.js";
 import { isKeyExpired, limitPeriodBounds } from "../../../shared/utils/keyLimits.js";
 
+// Per customer, shared by all their keys: also bounds how far parallel requests can overrun a balance.
+const STORE_RPM = 60;
+const STORE_CONCURRENCY = 5;
+
 function limitFromColumns(row) {
   if (!row.limitType || !(row.limitValue > 0)) return null;
   return { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" };
@@ -31,6 +35,7 @@ function rowToKey(row) {
     access: keyAccessFromColumns(row.accessRestricted, row.accessAllow),
     limit: limitFromColumns(row),
     expiresAt: row.expiresAt || null,
+    ownerId: row.ownerId || null,
   };
 }
 
@@ -53,7 +58,7 @@ function serializeAllowedModels(value) {
 
 export async function getApiKeys() {
   const db = await getAdapter();
-  const rows = db.all(`SELECT * FROM apiKeys ORDER BY createdAt ASC`);
+  const rows = db.all(`SELECT * FROM apiKeys WHERE deletedAt IS NULL ORDER BY createdAt ASC`);
   return rows.map(rowToKey);
 }
 
@@ -131,8 +136,9 @@ export async function deleteApiKey(id) {
   const db = await getAdapter();
   let deleted = false;
   db.transaction(() => {
-    const res = db.run(`DELETE FROM apiKeys WHERE id = ?`, [id]);
-    deleted = (res?.changes ?? 0) > 0;
+    const hidden = db.run(`UPDATE apiKeys SET isActive = 0, deletedAt = ? WHERE id = ? AND ownerId IS NOT NULL AND deletedAt IS NULL`, [new Date().toISOString(), id]);
+    const res = db.run(`DELETE FROM apiKeys WHERE id = ? AND ownerId IS NULL`, [id]);
+    deleted = (hidden?.changes ?? 0) + (res?.changes ?? 0) > 0;
     if (deleted) bumpDbVersion(db);
   });
   return deleted;
@@ -148,12 +154,12 @@ export async function validateApiKey(key) {
 // Fetch limit config for a raw key value (used by the request gate).
 export async function getApiKeyLimits(key) {
   const db = await getAdapter();
-  const row = db.get(`SELECT id, rpm, concurrency, queueTimeoutMs, allowedModels, tokenQuota FROM apiKeys WHERE key = ?`, [key]);
+  const row = db.get(`SELECT id, ownerId, rpm, concurrency, queueTimeoutMs, allowedModels, tokenQuota FROM apiKeys WHERE key = ?`, [key]);
   if (!row) return null;
   return {
-    id: row.id,
-    rpm: row.rpm ?? 0,
-    concurrency: row.concurrency ?? 0,
+    id: row.ownerId ? `store:${row.ownerId}` : row.id,
+    rpm: row.ownerId ? STORE_RPM : row.rpm ?? 0,
+    concurrency: row.ownerId ? STORE_CONCURRENCY : row.concurrency ?? 0,
     queueTimeoutMs: row.queueTimeoutMs ?? 0,
     allowedModels: parseAllowedModels(row.allowedModels),
     tokenQuota: row.tokenQuota ?? 0,

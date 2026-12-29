@@ -4,7 +4,7 @@
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
 // The fork also tracks its additional columns for pre-change backups.
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -123,8 +123,15 @@ export const TABLES = {
       limitValue: "REAL",
       limitReset: "TEXT",
       expiresAt: "TEXT",
+      // Store customer (users.id) this key was sold to; NULL = operator's own key.
+      ownerId: "TEXT",
+      // Customer keys are only hidden, never removed: a request still running on one must be billed.
+      deletedAt: "TEXT",
     },
-    indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)",
+      "CREATE INDEX IF NOT EXISTS idx_ak_owner ON apiKeys(ownerId)",
+    ],
   },
   combos: {
     columns: {
@@ -273,6 +280,166 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_pfl_ts ON provider_footer_logs(timestamp DESC)",
       "CREATE INDEX IF NOT EXISTS idx_pfl_provider ON provider_footer_logs(provider)",
     ],
+  },
+  // ---- Customer store (src/lib/store). users/packages/subscriptions/orders keep
+  // the column names of the earlier SaaS build so existing rows stay readable.
+  // Money that is metered per token is INTEGER micro-rupiah: price per 1M tokens
+  // times tokens is then exact, with no float drift.
+  users: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      email: "TEXT UNIQUE NOT NULL",
+      passwordHash: "TEXT NOT NULL",
+      name: "TEXT",
+      role: "TEXT DEFAULT 'user'",
+      tokenVersion: "INTEGER DEFAULT 1",
+      isActive: "INTEGER DEFAULT 1",
+      balanceMicro: "INTEGER DEFAULT 0",
+      refCode: "TEXT",
+      referredBy: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ref ON users(refCode)"],
+  },
+  packages: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      name: "TEXT NOT NULL",
+      description: "TEXT",
+      priceIdr: "INTEGER DEFAULT 0",
+      tokenQuota: "INTEGER DEFAULT 0",
+      allowedModels: "TEXT DEFAULT '[]'",
+      rpm: "INTEGER DEFAULT 60",
+      maxKeys: "INTEGER DEFAULT 3",
+      durationDays: "INTEGER DEFAULT 30",
+      isActive: "INTEGER DEFAULT 1",
+      sortOrder: "INTEGER DEFAULT 0",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+  },
+  subscriptions: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      userId: "TEXT NOT NULL",
+      packageId: "TEXT",
+      packageName: "TEXT",
+      tokenQuota: "INTEGER DEFAULT 0",
+      tokensUsed: "INTEGER DEFAULT 0",
+      allowedModels: "TEXT DEFAULT '[]'",
+      rpm: "INTEGER DEFAULT 60",
+      maxKeys: "INTEGER DEFAULT 3",
+      status: "TEXT DEFAULT 'active'",
+      orderId: "TEXT",
+      startedAt: "TEXT NOT NULL",
+      expiresAt: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_sub_user ON subscriptions(userId, status)"],
+  },
+  orders: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      userId: "TEXT NOT NULL",
+      tier: "TEXT NOT NULL",
+      status: "TEXT DEFAULT 'pending'",
+      kind: "TEXT DEFAULT 'package'",
+      method: "TEXT DEFAULT 'transfer'",
+      packageId: "TEXT",
+      packageName: "TEXT",
+      qty: "INTEGER DEFAULT 1",
+      amountIdr: "INTEGER DEFAULT 0",
+      // amountIdr plus a small unique suffix, so a transfer can be matched to its order.
+      payAmount: "INTEGER DEFAULT 0",
+      note: "TEXT",
+      claimedAt: "TEXT",
+      paidAt: "TEXT",
+      createdBy: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(userId, createdAt)",
+      "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, createdAt)",
+    ],
+  },
+  // Every balance change except metered usage (storeUsage). UNIQUE(kind, refId)
+  // makes each credit or debit happen at most once.
+  storeLedger: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      userId: "TEXT NOT NULL",
+      kind: "TEXT NOT NULL",
+      refId: "TEXT NOT NULL",
+      amountMicro: "INTEGER NOT NULL",
+      note: "TEXT",
+      createdAt: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_sl_ref ON storeLedger(kind, refId)",
+      "CREATE INDEX IF NOT EXISTS idx_sl_user ON storeLedger(userId, createdAt)",
+    ],
+  },
+  storePrices: {
+    columns: {
+      model: "TEXT PRIMARY KEY",
+      label: "TEXT",
+      inputIdr: "INTEGER DEFAULT 0",
+      outputIdr: "INTEGER DEFAULT 0",
+      isFree: "INTEGER DEFAULT 0",
+      isActive: "INTEGER DEFAULT 1",
+      sortOrder: "INTEGER DEFAULT 0",
+      updatedAt: "TEXT NOT NULL",
+    },
+  },
+  storeUsage: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      userId: "TEXT NOT NULL",
+      keyId: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      promptTokens: "INTEGER DEFAULT 0",
+      completionTokens: "INTEGER DEFAULT 0",
+      packageTokens: "INTEGER DEFAULT 0",
+      costMicro: "INTEGER DEFAULT 0",
+      createdAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_su_user ON storeUsage(userId, createdAt)"],
+  },
+  storeCodes: {
+    columns: {
+      code: "TEXT PRIMARY KEY",
+      amountIdr: "INTEGER DEFAULT 0",
+      packageId: "TEXT",
+      maxUses: "INTEGER DEFAULT 1",
+      usedCount: "INTEGER DEFAULT 0",
+      createdBy: "TEXT",
+      expiresAt: "TEXT",
+      createdAt: "TEXT NOT NULL",
+    },
+  },
+  storeTickets: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      userId: "TEXT NOT NULL",
+      subject: "TEXT NOT NULL",
+      status: "TEXT DEFAULT 'open'",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_st_user ON storeTickets(userId, updatedAt)"],
+  },
+  storeMessages: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      ticketId: "TEXT NOT NULL",
+      fromAdmin: "INTEGER DEFAULT 0",
+      body: "TEXT NOT NULL",
+      createdAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_sm_ticket ON storeMessages(ticketId, createdAt)"],
   },
 };
 

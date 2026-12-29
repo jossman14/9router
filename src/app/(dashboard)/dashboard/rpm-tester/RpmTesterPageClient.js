@@ -152,7 +152,7 @@ export default function RpmTesterPageClient() {
             onClick={() => { setTestType("concurrency"); setCount(6); }}
             className={cn(
               "px-3 py-1 text-xs font-semibold rounded-md transition-colors",
-              testType === "concurrency" ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+              testType === "concurrency" ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
             )}
           >
             ⚡ Concurrency Test (Simultaneous)
@@ -162,7 +162,7 @@ export default function RpmTesterPageClient() {
             onClick={() => { setTestType("rpm"); setCount(10); }}
             className={cn(
               "px-3 py-1 text-xs font-semibold rounded-md transition-colors",
-              testType === "rpm" ? "bg-primary text-primary-foreground shadow-sm" : "text-text-muted hover:text-text-main"
+              testType === "rpm" ? "bg-primary text-on-primary shadow-sm" : "text-text-muted hover:text-text-main"
             )}
           >
             ⏱️ RPM Burst Test (Per-Minute)

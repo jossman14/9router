@@ -384,14 +384,16 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
   }
 
   const { provider, model } = modelInfo;
-  let cleanReportModel = requestedModel || context.displayModel || modelStr;
-  if (typeof cleanReportModel === "string" && (cleanReportModel.startsWith("openai-compatible-") || cleanReportModel.startsWith("anthropic-compatible-") || cleanReportModel.startsWith("custom-"))) {
+  // A store key is billed (and answered) under the name the gate priced, not a nested combo or member.
+  let cleanReportModel = context.keyAccess?.billedModel || requestedModel || context.displayModel || modelStr;
+  if (!context.keyAccess?.billedModel && typeof cleanReportModel === "string" && (cleanReportModel.startsWith("openai-compatible-") || cleanReportModel.startsWith("anthropic-compatible-") || cleanReportModel.startsWith("custom-"))) {
     try {
       const { normalizeModelDisplay } = await import("@/lib/db/repos/usageRepo.js");
       cleanReportModel = normalizeModelDisplay(cleanReportModel, provider);
     } catch {}
   }
-  const responseMetadata = isBasicChatRequest(clientRawRequest)
+  // The metadata names the provider account; customers must not see it.
+  const responseMetadata = isBasicChatRequest(clientRawRequest) && !context.keyAccess?.store
     ? (clientRawRequest.responseMetadata ||= {})
     : null;
   if (responseMetadata) Object.assign(responseMetadata, { provider, model, requestedModel: cleanReportModel });

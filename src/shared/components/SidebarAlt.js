@@ -33,6 +33,7 @@ const navItems = [
   { href: "/dashboard/request-logs", label: "Request Logs", icon: "receipt_long" },
   { href: "/dashboard/quota", label: "Quota Tracker", icon: "data_usage" },
   { href: "/dashboard/custom-credits", label: "Custom Credits", icon: "account_balance_wallet" },
+  { href: "/dashboard/penjualan", label: "Penjualan", icon: "storefront" },
   { href: "/dashboard/queue-monitor", label: "Request Queue", icon: "pending_actions" },
   { href: "/dashboard/error-response", label: "Custom Error Response", icon: "warning" },
   { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings" },

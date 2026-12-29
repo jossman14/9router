@@ -26,6 +26,12 @@ function exactEmbeddingUsage(raw) {
   return { prompt_tokens: promptTokens, completion_tokens: 0, total_tokens: totalTokens };
 }
 
+/** Some providers (Gemini) report no embedding usage; a sold key must still pay. Counts token arrays exactly, text at ~3 chars a token. */
+export function estimateEmbeddingUsage(input) {
+  const tokens = [input].flat(2).reduce((n, v) => n + (typeof v === "number" ? 1 : Math.ceil((typeof v === "string" ? v : JSON.stringify(v) ?? "").length / 3)), 0);
+  return { prompt_tokens: Math.max(1, tokens), completion_tokens: 0, total_tokens: Math.max(1, tokens), estimated: true };
+}
+
 /**
  * Handle embeddings request for the SSE/Next.js server.
  * Follows the same auth + fallback pattern as handleChat.
@@ -110,7 +116,8 @@ async function doHandleEmbeddingsInner(request, body, apiKey, modelStr, settings
   const { provider, model } = modelInfo;
 
   // Per-key access control: checked before any credential lookup.
-  const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
+  const keyAccess = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccessResolved(keyAccess, modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
 
   if (modelStr !== `${provider}/${model}`) {
@@ -165,7 +172,7 @@ async function doHandleEmbeddingsInner(request, body, apiKey, modelStr, settings
     });
 
     if (result.success) {
-      const usage = exactEmbeddingUsage(result.usage);
+      const usage = exactEmbeddingUsage(result.usage) || (keyAccess?.store ? estimateEmbeddingUsage(body.input) : null);
       if (usage) {
         saveRequestUsage({
           provider,

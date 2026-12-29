@@ -1,0 +1,31 @@
+import Link from "next/link";
+import { getStoreConfig } from "@/lib/store/config";
+
+export const dynamic = "force-dynamic";
+
+const SECTIONS = [
+  ["Yang kamu beli", "Token untuk memakai model AI lewat API kami. Token input dan output dihitung dari pemakaian yang dilaporkan penyedia model, atau diperkirakan jika penyedia tidak melaporkannya."],
+  ["Masa aktif", "Token paket hangus saat masa aktif paket berakhir. Saldo tidak punya masa kedaluwarsa. Paket yang lebih dulu berakhir dipakai lebih dulu, lalu saldo."],
+  ["Pembayaran", "Pesanan aktif setelah penjual memeriksa pembayaran. Transfer dengan nominal persis seperti yang tertera supaya mudah dicocokkan. Pesanan yang belum dibayar batal sendiri setelah 24 jam."],
+  ["Ketersediaan model", "Model berasal dari penyedia pihak ketiga dan bisa berubah, melambat, atau berhenti. Jika sebuah model dihapus dari katalog, tokenmu tetap bisa dipakai untuk model lain yang termasuk dalam paket."],
+  ["Pemakaian yang dilarang", "Jangan memakai layanan untuk kegiatan yang melanggar hukum, menyerang sistem lain, atau membagikan kunci API secara terbuka. Akun yang melanggar bisa dinonaktifkan."],
+  ["Data yang kami simpan", "Email, nama, kata sandi dalam bentuk hash, riwayat pesanan, isi tiket bantuan, dan catatan pemakaian (model, jumlah token, waktu). Sistem juga dapat menyimpan cuplikan permintaan dan jawaban untuk menelusuri gangguan. Isi permintaanmu diteruskan ke penyedia model yang menjawabnya."],
+  ["Penghapusan akun", "Kirim tiket bantuan atau hubungi kontak penjual untuk meminta akun dan datamu dihapus."],
+];
+
+export default async function Terms() {
+  const { storeName, contact } = await getStoreConfig();
+  return (
+    <main className="mx-auto max-w-2xl px-4 py-12">
+      <Link href="/beli" className="text-sm font-semibold underline">Kembali ke {storeName}</Link>
+      <h1 className="mt-6 text-3xl font-bold tracking-tight">Ketentuan dan privasi</h1>
+      {SECTIONS.map(([title, body]) => (
+        <section key={title} className="mt-8">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <p className="mt-2 leading-relaxed text-text-muted">{body}</p>
+        </section>
+      ))}
+      {contact && <p className="mt-10 text-text-muted">Kontak: {contact}</p>}
+    </main>
+  );
+}

@@ -59,6 +59,10 @@ export async function GET(req) {
   if (!info) {
     return json({ error: "Invalid API key." }, 401);
   }
+  // This report names upstream models and providers; customers have their own usage page.
+  if (info.ownerId) {
+    return json({ error: "Lihat pemakaian di halaman /akun/pemakaian." }, 403);
+  }
   if (!info.isActive) {
     return json({ error: "API key is disabled." }, 403);
   }
