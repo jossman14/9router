@@ -336,6 +336,7 @@ export function extractUsage(chunk) {
 export function mergeUsage(prev, next) {
   if (!prev) return next || null;
   if (!next) return prev;
+  if (prev.estimated && (next.prompt_tokens > 0 || next.input_tokens > 0)) return next; // a real count replaces a guess, also when it is lower
   const merged = { ...prev };
   const nextHasCache = next.cache_read_input_tokens != null || next.cache_creation_input_tokens != null;
   const prevHasCache = prev.cache_read_input_tokens != null || prev.cache_creation_input_tokens != null;
@@ -388,7 +389,7 @@ export function estimateOutputTokens(contentLength) {
 const BLOB_KEYS = new Set(["data", "url", "image_url", "file_data", "image_data", "images"]);
 const isBlob = (v) => typeof v === "string" && v.length > 2000 && !/\s/.test(v.slice(0, 2000));
 
-/** Input tokens of a customer's request: text at 4 characters a token, attachments at a flat rate plus a share of their size. */
+/** Input tokens of a customer's request: text at 3 bytes a token (Indonesian runs near that, other scripts higher), attachments at a flat rate plus a share of their size. */
 export function roughInputTokens(body) {
   let blobs = 0;
   const count = (v) => { blobs += 1500 + Math.ceil(v.length / 50); return ""; };
@@ -397,7 +398,7 @@ export function roughInputTokens(body) {
     if (Array.isArray(v)) return v.map((x) => isBlob(x) ? count(x) : x);
     return isBlob(v) ? count(v) : v;
   });
-  return blobs + Math.ceil(text.length / 4);
+  return blobs + Math.ceil(Buffer.byteLength(text) / 3);
 }
 
 /**
@@ -406,10 +407,11 @@ export function roughInputTokens(body) {
  * @param {number} outputTokens - Output/completion tokens
  * @param {string} targetFormat - Target format from FORMATS
  */
-export function formatUsage(inputTokens, outputTokens, targetFormat) {
+export function formatUsage(inputTokens, outputTokens, targetFormat, exact = false) {
+  const pad = exact ? (u) => u : addBufferToUsage;
   // Claude format uses input_tokens/output_tokens
   if (targetFormat === FORMATS.CLAUDE) {
-    return addBufferToUsage({ 
+    return pad({ 
       input_tokens: inputTokens, 
       output_tokens: outputTokens, 
       estimated: true 
@@ -417,7 +419,7 @@ export function formatUsage(inputTokens, outputTokens, targetFormat) {
   }
 
   // Default: OpenAI format (works for openai, gemini, responses, etc.)
-  return addBufferToUsage({
+  return pad({
     prompt_tokens: inputTokens,
     completion_tokens: outputTokens,
     total_tokens: inputTokens + outputTokens,

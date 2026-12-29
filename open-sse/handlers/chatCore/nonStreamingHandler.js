@@ -320,7 +320,7 @@ async function readNonStreamingResponse({ providerResponse, provider, model, sou
   }
 
   if (translatedResponse?.usage) {
-    translatedResponse.usage = filterUsageForFormat(addBufferToUsage(translatedResponse.usage), sourceFormat);
+    translatedResponse.usage = filterUsageForFormat(clientRawRequest?.sold ? translatedResponse.usage : addBufferToUsage(translatedResponse.usage), sourceFormat);
   }
 
   // Extract and clean raw <thinking> tags if emitted directly in message.content (e.g. from upstream Kiro relays)

@@ -65,8 +65,12 @@ export function createSSEStream(options = {}) {
     onStreamComplete = null,
     onTerminal = null,
     apiKey = null,
-    credentials = null
+    credentials = null,
+    // A sold key: show and record the provider's own counts, without the context buffer.
+    sold = false,
+    hideUsageChunk = false // the client did not ask for the usage chunk we requested
   } = options;
+  const padUsage = sold ? (u) => u : addBufferToUsage;
 
   let buffer = "";
   let usage = null;
@@ -111,6 +115,7 @@ export function createSSEStream(options = {}) {
     estimatedInputTokens,
     estimateOutputTokens(contentLength),
     format,
+    sold,
   );
 
   // Some OpenAI-compatible streams report only prompt_tokens. That object is
@@ -349,14 +354,16 @@ export function createSSEStream(options = {}) {
               responsesTerminal = isOpenAIResponsesTerminalEvent(currentOpenAIResponsesEvent, parsed);
 
               const isFinishChunk = parsed.choices?.[0]?.finish_reason;
-              if (isFinishChunk && !hasValidUsage(parsed.usage)) {
+              if (hideUsageChunk && extracted && parsed.choices?.length === 0) continue;
+              // For a sold key the usage chunk follows; a guess here would contradict the bill.
+              if (!sold && isFinishChunk && !hasValidUsage(parsed.usage)) {
                 const estimated = estimatedUsage(totalContentLength, FORMATS.OPENAI);
                 parsed.usage = filterUsageForFormat(estimated, FORMATS.OPENAI);
                 output = `data: ${JSON.stringify(parsed)}\n`;
                 usage = estimated;
                 injectedUsage = true;
               } else if (isFinishChunk && usage) {
-                const buffered = addBufferToUsage(usage);
+                const buffered = padUsage(usage);
                 parsed.usage = filterUsageForFormat(buffered, FORMATS.OPENAI);
                 output = `data: ${JSON.stringify(parsed)}\n`;
                 injectedUsage = true;
@@ -527,7 +534,7 @@ export function createSSEStream(options = {}) {
               state.usage = estimated;
             } else if (state.finishReason && isFinishChunk && state.usage) {
               // Add buffer and filter usage for client (but keep original in state.usage for logging)
-              const buffered = addBufferToUsage(state.usage);
+              const buffered = padUsage(state.usage);
               item.usage = filterUsageForFormat(buffered, sourceFormat);
             }
 
@@ -694,7 +701,7 @@ export function createSSEStream(options = {}) {
   });
 }
 
-export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, provider = null, reqLogger = null, toolNameMap = null, model = null, connectionId = null, requestBody = null, onStreamComplete = null, apiKey = null, customToolNames = null, credentials = null, onTerminal = null) {
+export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, provider = null, reqLogger = null, toolNameMap = null, model = null, connectionId = null, requestBody = null, onStreamComplete = null, apiKey = null, customToolNames = null, credentials = null, onTerminal = null, sold = false) {
   return createSSEStream({
     mode: STREAM_MODE.TRANSLATE,
     targetFormat,
@@ -709,11 +716,12 @@ export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, p
     onStreamComplete,
     onTerminal,
     apiKey,
-    credentials
+    credentials,
+    sold
   });
 }
 
-export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, requestBody = null, onStreamComplete = null, apiKey = null, toolNameMap = null, onTerminal = null) {
+export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, requestBody = null, onStreamComplete = null, apiKey = null, toolNameMap = null, onTerminal = null, sold = false, hideUsageChunk = false) {
   return createSSEStream({
     mode: STREAM_MODE.PASSTHROUGH,
     provider,
@@ -724,6 +732,8 @@ export function createPassthroughStreamWithLogger(provider = null, reqLogger = n
     estimatedInputTokens: Number.isFinite(requestBody) ? requestBody : estimateInputTokens(requestBody),
     onStreamComplete,
     onTerminal,
-    apiKey
+    apiKey,
+    sold,
+    hideUsageChunk
   });
 }

@@ -631,6 +631,29 @@ describe("counting what was delivered", () => {
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "x".repeat(8000) } },
   ];
 
+  it("bills a customer's stream by the provider's own count and hides the usage chunk nobody asked for", async () => {
+    const { createPassthroughStreamWithLogger } = await import("open-sse/utils/stream.js");
+    const { mergeUsage } = await import("open-sse/utils/usageTracking.js");
+    const run = async (sold, hide) => {
+      let seen, out = "";
+      const t = createPassthroughStreamWithLogger("openai", null, "m", "c", 500, (_c, u) => { seen = u; }, null, null, null, sold, hide);
+      const w = t.writable.getWriter();
+      const reading = (async () => { for await (const c of t.readable) out += new TextDecoder().decode(c); })();
+      for (const e of [{ choices: [{ index: 0, delta: { content: "halo" } }] }, { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        { choices: [], usage: { prompt_tokens: 36, completion_tokens: 5, total_tokens: 41 } }]) await w.write(enc.encode(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", ...e })}\n\n`));
+      await w.write(enc.encode("data: [DONE]\n\n"));
+      await w.close();
+      await reading;
+      return { seen, out };
+    };
+    const hidden = await run(true, true);
+    expect(hidden.seen).toMatchObject({ prompt_tokens: 36, completion_tokens: 5 });
+    expect(hidden.out).not.toContain("usage");
+    expect(hidden.out).toContain('"stop"');
+    expect((await run(true, false)).out).toContain('"prompt_tokens":36');
+    expect(mergeUsage({ prompt_tokens: 2031, completion_tokens: 9, estimated: true }, { prompt_tokens: 36, completion_tokens: 5 })).toEqual({ prompt_tokens: 36, completion_tokens: 5 });
+  });
+
   it("bills the text a customer got before hanging up, not the opening placeholder", async () => {
     const usage = await streamUsage(claude, { cut: true });
     expect(usage.output_tokens ?? usage.completion_tokens).toBeGreaterThanOrEqual(1900);
