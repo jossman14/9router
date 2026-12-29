@@ -1,9 +1,8 @@
-import { Archivo } from "next/font/google";
+import { Figtree } from "next/font/google";
 import { DEFAULTS, getStoreConfig, publicUrl } from "@/lib/store/config";
 import "./store.css";
 
-// One family, two widths: expanded for headings and readouts, normal for text.
-const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-store" });
+const figtree = Figtree({ subsets: ["latin"], variable: "--font-store" });
 
 export async function generateMetadata() {
   const { storeName } = await getStoreConfig();
@@ -19,5 +18,5 @@ export async function generateMetadata() {
 }
 
 export default function StoreLayout({ children }) {
-  return <div lang="id" className={`${archivo.variable} store min-h-dvh bg-bg text-text-main`}>{children}</div>;
+  return <div lang="id" className={`${figtree.variable} store min-h-dvh bg-bg text-text-main`}>{children}</div>;
 }

@@ -546,6 +546,7 @@ describe("running requests", () => {
     expect(await shown(null, res(401, "openai key bad"))).toEqual([401, "openai key bad", "1"]);
     expect((await shown({ store: [] }, res(401, "openai key bad"))).join()).not.toMatch(/openai|401/);
     expect(await shown({ store: [] }, res(400, "[codex/gpt] [400]: messages too long"))).toEqual([400, "messages too long", null]);
+    expect((await shown({ store: [] }, res(400, `[400]: ${JSON.stringify({ error: { message: "bad size" } })}`)))[1]).toBe("bad size");
     expect((await shown({ store: [] }, res(400, "No credentials for provider: codex")))[1]).not.toMatch(/codex/);
   });
 

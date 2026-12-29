@@ -55,10 +55,10 @@
 }
 .dark .store .ink { background: #1a1c20; }
 
-.store h1, .store h2, .store .wide { font-stretch: 122%; font-weight: 800; letter-spacing: -0.025em; text-wrap: balance; }
-.store .label { font-stretch: 100%; font-weight: 500; letter-spacing: 0; }
+.store h1, .store h2, .store .wide { font-weight: 800; letter-spacing: -0.03em; text-wrap: balance; }
+.store .label { font-weight: 500; letter-spacing: 0; }
 .store h3 { font-weight: 700; letter-spacing: -0.01em; }
-.store .readout { font-stretch: 112%; font-weight: 750; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.store .readout { font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .store ::selection { background: #ffcb05; color: #17181c; }
 .store :is(a, button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--color-text-main); outline-offset: 2px; }
 

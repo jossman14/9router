@@ -198,8 +198,8 @@ export async function hideUpstreamError(ctx, response) {
   const headers = retry ? { "retry-after": retry } : null;
   if ([400, 413, 422].includes(response.status)) {
     const messageOf = (json) => { try { return JSON.parse(json)?.error?.message; } catch { return undefined; } };
-    const outer = String(messageOf(await response.clone().text()) || "");
-    const message = String(messageOf(outer) || outer).replace(/^(\s*\[[^\]]*\]:?)+\s*/, "").slice(0, 500);
+    const outer = String(messageOf(await response.clone().text()) || "").replace(/^(\s*\[[^\]]*\]:?)+\s*/, "");
+    const message = String(messageOf(outer) || outer).slice(0, 500);
     if (message && !/provider|credential|account|api.?key|quota|billing/i.test(message)) return errorResponse(response.status, message, headers);
     return errorResponse(response.status, "Permintaan ditolak penyedia model. Periksa isi dan parameternya.", headers);
   }
