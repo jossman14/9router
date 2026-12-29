@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
 import { modelName } from "@/lib/store/catalog";
-import Catalog from "../../catalog";
+import Catalog, { Mark } from "../../catalog";
 import { mediaSamples, textSamples } from "../../samples";
 import { api, Copy, Count, Empty, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, Segments, useAction, useApi, when } from "../../ui";
 import { Bars, lastDays } from "./bars";
@@ -156,8 +156,8 @@ const whole = (n) => n.toLocaleString("id-ID");
 function Totals({ totals }) {
   const rows = [["Permintaan", totals.requests, whole], ["Token terpakai", totals.tokens, tok], ["Token paket terpotong", totals.packageTokens, tok], ["Saldo terpotong", totals.costMicro, rpMicro]];
   return (
-    <dl className="ink grid grid-cols-2 gap-x-6 gap-y-6 rounded-2xl p-6 sm:p-8 xl:grid-cols-4">
-      {rows.map(([label, value, format]) => <div key={label}><dt className="text-sm text-text-muted">{label}</dt><dd className="readout mt-1 text-2xl text-primary sm:text-3xl"><Count value={value} format={format} from={0} /></dd></div>)}
+    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border xl:grid-cols-4">
+      {rows.map(([label, value, format]) => <div key={label} className="bg-surface p-4 sm:p-5"><dt className="text-sm text-text-muted">{label}</dt><dd className="readout mt-1 text-2xl"><Count value={value} format={format} from={0} /></dd></div>)}
     </dl>
   );
 }
@@ -167,28 +167,30 @@ export function Usage() {
   const { data, error, reload } = useApi(`store/usage?days=${days}`);
   return (
     <div className="flex flex-col gap-8">
-      <div className="w-48"><Field label="Rentang"><select className={field} value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d === 1 ? "Hari ini" : `${d} hari terakhir`}</option>)}</select></Field></div>
+      <div className="flex"><Segments label="Rentang" options={[[1, "Hari ini"], [7, "7 hari"], [30, "30 hari"], [90, "90 hari"]]} value={days} onChange={setDays} /></div>
       {!data ? (error ? <LoadError error={error} reload={reload} /> : <Loading what="pemakaian" />)
         : !data.recent.length ? <p className="text-text-muted">Belum ada pemakaian di rentang ini.</p> : (
           <>
             <Totals totals={data.totals} />
             <section>
-              <h2 className="text-xl">Token per hari</h2>
+              <h2 className="text-lg">Token per hari</h2>
               <Bars days={lastDays(data.days, days)} className="mt-4" />
             </section>
-            <Table title="Per model" head={["Model", "Permintaan", "Terpakai", "Saldo terpotong"]} rows={data.models.map((m) => [m.key, m.requests.toLocaleString("id-ID"), m.units ? `${m.units} hasil` : tok(m.tokens), rpMicro(m.costMicro)])} />
+            <Table title="Per model" head={["Model", "Permintaan", "Terpakai", "Saldo terpotong"]} rows={data.models.map((m) => [named(m.key), m.requests.toLocaleString("id-ID"), m.units ? `${m.units} hasil` : tok(m.tokens), rpMicro(m.costMicro)])} />
             <Table title="50 permintaan terakhir" head={["Waktu", "Model", "Kunci", "Input", "Output", "Token paket terpotong", "Saldo terpotong"]}
-              rows={data.recent.map((r) => [when(r.createdAt), r.model, r.keyName || "Dihapus", ...(r.units ? ["1 hasil", "", r.costMicro ? "0" : "1"] : [tok(r.promptTokens), tok(r.completionTokens), tok(r.packageTokens)]), rpMicro(r.costMicro)])} />
+              rows={data.recent.map((r) => [when(r.createdAt), named(r.model), r.keyName || "Dihapus", ...(r.units ? ["1 hasil", "", r.costMicro ? "0" : "1"] : [tok(r.promptTokens), tok(r.completionTokens), tok(r.packageTokens)]), rpMicro(r.costMicro)])} />
           </>
         )}
     </div>
   );
 }
 
+const named = (id) => <span className="flex items-center gap-2.5"><Mark model={{ model: id }} className="size-6 rounded-md" />{id}</span>;
+
 function Table({ title, head, rows }) {
   return (
     <section>
-      <h2 className="text-xl">{title}</h2>
+      <h2 className="text-lg">{title}</h2>
       <div className={`${panel} mt-3 overflow-x-auto`}>
         <table className="w-full whitespace-nowrap text-left text-sm tabular-nums">
           <thead className="border-b border-border text-text-muted"><tr>{head.map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
@@ -202,7 +204,7 @@ function Table({ title, head, rows }) {
 function Sample({ title, note, code }) {
   return (
     <section>
-      <div className="flex items-center justify-between gap-3"><h2 className="text-xl">{title}</h2><Copy text={code} /></div>
+      <div className="flex items-center justify-between gap-3"><h2 className="text-lg">{title}</h2><Copy text={code} /></div>
       {note && <p className="mt-1 text-sm text-text-muted">{note}</p>}
       <pre tabIndex={0} aria-label={`Contoh ${title}`} className={`${panel} mt-3 overflow-x-auto p-4 text-sm leading-relaxed`}><code>{code}</code></pre>
     </section>
@@ -221,13 +223,13 @@ export function Guide() {
       {textSamples(origin, of("text")?.model || "NAMA_MODEL").map(([title, code]) => <Sample key={title} title={title} code={code} />)}
       {media.length > 0 && (
         <div>
-          <h2 className="text-xl">Contoh {new Intl.ListFormat("id-ID").format(media.map((m) => m.title.replace("Buat ", "")))}</h2>
+          <h2 className="text-lg">Contoh {new Intl.ListFormat("id-ID").format(media.map((m) => m.title.replace("Buat ", "")))}</h2>
           <div className="mt-3 flex"><Segments label="Bahasa contoh" options={["curl", "Python", "JavaScript"].map((l) => [l, l])} value={lang} onChange={setLang} /></div>
         </div>
       )}
       {media.map((m) => <Sample key={m.title} title={m.title} note={m.note} code={m.code[lang]} />)}
       <section>
-        <h2 className="text-xl">Arti penolakan</h2>
+        <h2 className="text-lg">Arti penolakan</h2>
         <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[4rem_1fr]">
           {[["401", "Kunci salah, nonaktif, atau dikirim di tempat yang tidak didukung."], ["402", "Token paket dan saldo tidak cukup."], ["403", "Model tidak ada di daftar atau jenis layanan belum dijual."], ["429", "Terlalu cepat, atau jatah model gratis hari ini habis."]].map(([c, t]) => (
             <div key={c} className="contents"><dt className="font-semibold tabular-nums">{c}</dt><dd className="text-text-muted">{t}</dd></div>

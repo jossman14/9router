@@ -4,23 +4,18 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { api, Art, field, Field, Loading, Logo, Notice, PasswordInput, useAction, useApi } from "./ui";
+import { api, Art, field, Field, Loading, Logo, Notice, panel, PasswordInput, useAction, useApi } from "./ui";
 
 export function AuthFrame({ title, children, foot }) {
   const { data } = useApi("store/info");
   const name = data?.config.storeName || "Setrum";
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1fr_1.1fr]">
-      <aside className="hidden flex-col justify-between overflow-hidden bg-primary p-12 text-on-primary lg:flex">
-        <Logo name={name} />
-        <Art name="colok" size={480} eager className="plug-in mx-auto w-full max-w-md" />
-        <p className="wide max-w-lg text-5xl leading-[1.02]">Bayar di muka. Pakai sampai habis.</p>
-      </aside>
-      <main id="isi" className="mx-auto rise flex w-full max-w-md flex-col justify-center px-5 py-10">
-        <div className="mb-8 lg:hidden"><Logo name={name} /></div>
+    <div className="flex min-h-dvh flex-col">
+      <header className="mx-auto flex h-15 w-full max-w-7xl items-center px-4 sm:px-6"><Logo name={name} /></header>
+      <main id="isi" className="rise mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 pb-24 pt-8">
         <h1 className="text-3xl">{title}</h1>
-        <div className="mt-6 flex flex-col gap-4">{typeof children === "function" ? children(data?.config) : children}</div>
-        {foot && <div className="mt-6 text-sm">{foot}</div>}
+        <div className={`${panel} mt-6 flex flex-col gap-4 p-5 sm:p-6`}>{typeof children === "function" ? children(data?.config) : children}</div>
+        {foot && <div className="mt-5 text-sm">{foot}</div>}
       </main>
     </div>
   );

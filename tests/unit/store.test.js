@@ -212,6 +212,18 @@ describe("charging", () => {
     const sum = (sql) => Number(db.get(sql).n);
     expect(await balance()).toBe(sum(`SELECT SUM(amountMicro) AS n FROM storeLedger`) - sum(`SELECT SUM(costMicro) AS n FROM storeUsage`));
   });
+
+  it("splits a day's tokens by model", async () => {
+    await reports.adjustBalance(user.id, 50000);
+    await reports.savePrice({ model: "kecil", inputIdr: 10, outputIdr: 10 });
+    await use(key, "smart", 300, 100);
+    await use(key, "smart", 50, 50);
+    await use(key, "kecil", 20, 5);
+    const { days, totals } = await reports.customerUsage(user.id, 7);
+    expect(days).toHaveLength(1);
+    expect(days[0]).toMatchObject({ tokens: 525, models: { smart: 500, kecil: 25 } });
+    expect(totals.tokens).toBe(525);
+  });
 });
 
 describe("orders", () => {

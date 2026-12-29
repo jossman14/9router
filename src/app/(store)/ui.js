@@ -178,18 +178,18 @@ export function Art({ name, size, className, eager }) {
 /** Why a list is empty and the one thing that fills it. */
 export function Empty({ art, title, children }) {
   return (
-    <div className={`${panel} flex flex-col items-center rounded-3xl px-6 py-10 text-center`}>
-      <Art name={art} size={220} />
-      <p className="wide mt-4 text-xl">{title}</p>
-      <div className="mt-2 flex max-w-sm flex-col items-center gap-5 text-text-muted">{children}</div>
+    <div className={`${panel} flex flex-col items-center px-6 py-8 text-center`}>
+      <Art name={art} size={150} />
+      <p className="wide mt-3 text-lg">{title}</p>
+      <div className="mt-2 flex max-w-sm flex-col items-center gap-5 text-sm text-text-muted">{children}</div>
     </div>
   );
 }
 
 export function Logo({ name, href = "/" }) {
   return (
-    <Link href={href} className="wide flex h-11 items-center gap-2.5 text-lg">
-      <img src="/favicon.svg" alt="" width="32" height="32" />
+    <Link href={href} className="wide flex h-10 items-center gap-2 text-lg">
+      <img src="/favicon.svg" alt="" width="28" height="28" />
       {name}
     </Link>
   );
@@ -199,30 +199,35 @@ export function VerifyBanner({ email }) {
   const { busy, error, run } = useAction();
   const [sent, setSent] = useState(false);
   return (
-    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl bg-primary p-4 text-on-primary">
-      <div className="mr-auto min-w-0 text-sm">
-        <p className="font-bold">Verifikasi emailmu untuk mulai membeli</p>
-        <p className="break-words" role="status">{error || (sent ? "Tautan baru sudah dikirim. Cek juga folder spam." : `Buka tautan yang kami kirim ke ${email}.`)}</p>
+    <div className={`${panel} mb-6 flex flex-wrap items-center gap-4 p-4`}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary text-on-primary"><Icon name="mail" /></span>
+      <div className="mr-auto min-w-0 flex-1 basis-52 text-sm">
+        <p className="font-semibold">Verifikasi emailmu untuk mulai membeli</p>
+        <p className="break-words text-text-muted" role="status">{error || (sent ? "Tautan baru sudah dikirim. Cek juga folder spam." : `Buka tautan yang kami kirim ke ${email}.`)}</p>
       </div>
-      <button type="button" disabled={busy} className="h-11 rounded-lg bg-on-primary px-5 text-sm font-semibold text-primary hover:opacity-90" onClick={() => run(async () => { await api("store/verify/send", {}); setSent(true); })}>{busy ? "Mengirim…" : "Kirim ulang"}</button>
+      <button type="button" disabled={busy} className="h-11 rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2" onClick={() => run(async () => { await api("store/verify/send", {}); setSent(true); })}>{busy ? "Mengirim…" : "Kirim ulang"}</button>
     </div>
   );
 }
 
-const headLink = "flex h-11 items-center rounded-lg px-3 text-sm font-semibold hover:bg-surface-2";
-const headButton = "flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover";
+const headLink = "flex h-10 items-center rounded-lg px-3 text-sm font-medium hover:bg-surface-2";
+const headButton = "flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover";
 
-/** `links` are the places on this page; `action` is the one button for someone signed in. */
-export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"], next, onYellow }) {
+/** `links` are the places on this page; `action` is the one button for someone signed in; `onSearch` adds a model search. */
+export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"], next, onSearch, wide }) {
   const back = next ? `?next=${encodeURIComponent(next)}` : "";
   return (
-    <header className={cn("sticky top-0 z-30 border-b border-border bg-bg text-text-main", onYellow && "head-start")}>
+    <header className="sticky top-0 z-30 border-b border-border bg-bg">
       <a href="#isi" className="absolute left-4 top-2 z-10 -translate-y-20 rounded-lg bg-text-main px-4 py-3 text-sm font-semibold text-bg focus:translate-y-0">Langsung ke isi</a>
-      <div className="mx-auto flex h-16 max-w-7xl items-center gap-1 px-4 sm:px-6">
-        <div className="mr-auto flex items-center gap-6"><Logo name={name} />
-          {links && <nav aria-label="Halaman ini" className="hidden md:flex">{links.map(([href, label]) => <a key={href} href={href} className="flex h-11 items-center rounded-lg px-3 text-sm text-text-muted hover:text-text-main">{label}</a>)}</nav>}
-        </div>
-        <ThemeToggle className="size-11" />
+      <div className={cn("mx-auto flex h-15 items-center gap-1 px-4 sm:px-6", !wide && "max-w-7xl")}>
+        <Logo name={name} />
+        {onSearch && (
+          <form role="search" className="ml-5 hidden w-60 lg:block" onSubmit={(e) => { e.preventDefault(); onSearch(new FormData(e.currentTarget).get("q")); }}>
+            <SearchField name="q" label="Cari model" className="h-10" />
+          </form>
+        )}
+        {links && <nav aria-label="Halaman ini" className="ml-auto hidden md:flex">{links.map(([href, label]) => <a key={href} href={href} className={cn(headLink, "text-text-muted hover:text-text-main")}>{label}</a>)}</nav>}
+        <ThemeToggle className={cn("size-10 rounded-lg hover:bg-surface-2 dark:hover:bg-surface-2", links ? "max-md:ml-auto" : "ml-auto")} />
         {user ? <Link href={action[0]} className={headButton}>{action[1]}</Link> : (
           <>
             <Link href={`/masuk${back}`} className={headLink}>Masuk</Link>
@@ -234,19 +239,30 @@ export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"]
   );
 }
 
-const footLink = "inline-flex min-h-11 items-center hover:text-text-main hover:underline hover:underline-offset-4";
+export function SearchField({ label, className, ...props }) {
+  return (
+    <span className="relative block">
+      <Icon name="search" className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-text-muted" />
+      <input {...props} type="search" aria-label={label} placeholder={label} className={cn(field, "pl-10", className)} />
+    </span>
+  );
+}
+
+const footLink = "inline-flex min-h-9 items-center text-text-muted hover:text-text-main hover:underline hover:underline-offset-4";
+const FOOT = [
+  ["Toko", [["/beli", "Beli token"], ["/#harga", "Harga paket"], ["/#model", "Daftar model"]]],
+  ["Akun", [["/akun", "Akun saya"], ["/akun/kunci", "Kunci API"], ["/akun/pemakaian", "Pemakaian"]]],
+  ["Bantuan", [["/akun/panduan", "Panduan API"], ["/#tanya", "Tanya jawab"], ["/akun/bantuan", "Kirim tiket"], ["/ketentuan", "Ketentuan dan privasi"]]],
+];
 
 export function StoreFooter({ name, contact }) {
   return (
-    <footer className="ink overflow-hidden">
-      <div className="mx-auto max-w-7xl px-4 pt-12 text-sm text-text-muted sm:px-6 lg:pt-16">
-        <div className="flex flex-wrap items-start justify-between gap-x-12 gap-y-6">
-          <div><p className="max-w-xs text-lg font-semibold text-text-main">Isi dulu, pakai sampai habis.</p>{contact && <p className="mt-2">Kontak: {contact}</p>}</div>
-          <nav aria-label="Halaman lain" className="flex flex-wrap gap-x-6">
-            <Link className={footLink} href="/beli">Beli token</Link><Link className={footLink} href="/#model">Model dan harga</Link><Link className={footLink} href="/akun">Akun</Link><Link className={footLink} href="/ketentuan">Ketentuan dan privasi</Link>
-          </nav>
-        </div>
-        <p className="wide mt-8 -mb-[.17em] select-none whitespace-nowrap text-[clamp(5rem,24vw,21rem)] leading-none text-primary">{name}</p>
+    <footer className="border-t border-border">
+      <div className="mx-auto grid max-w-7xl gap-x-10 gap-y-8 px-4 py-12 text-sm sm:grid-cols-[1.6fr_repeat(3,1fr)] sm:px-6">
+        <div><Logo name={name} /><p className="mt-2 max-w-xs text-text-muted">Isi dulu, pakai sampai habis.</p>{contact && <p className="mt-2 text-text-muted">Kontak: {contact}</p>}</div>
+        {FOOT.map(([title, links]) => (
+          <nav key={title} aria-label={title}><p className="mb-1 font-semibold">{title}</p><ul>{links.map(([href, label]) => <li key={href}><Link className={footLink} href={href}>{label}</Link></li>)}</ul></nav>
+        ))}
       </div>
     </footer>
   );
@@ -254,10 +270,10 @@ export function StoreFooter({ name, contact }) {
 
 export function Segments({ label, options, value, onChange }) {
   return (
-    <div role="group" aria-label={label} className="seg flex flex-wrap rounded-xl border border-border bg-surface p-1">
+    <div role="group" aria-label={label} className="seg flex flex-wrap rounded-lg border border-border bg-surface p-1">
       {options.map(([id, text]) => (
         <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
-          className="h-10 rounded-md px-4 text-sm font-medium text-text-muted hover:text-text-main">{text}</button>
+          className="h-9 rounded-md px-3.5 text-sm font-medium text-text-muted hover:text-text-main">{text}</button>
       ))}
     </div>
   );

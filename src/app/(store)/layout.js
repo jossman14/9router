@@ -1,8 +1,8 @@
-import { Figtree } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import { DEFAULTS, getStoreConfig, publicUrl } from "@/lib/store/config";
 import "./store.css";
 
-const figtree = Figtree({ subsets: ["latin"], variable: "--font-store" });
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-store" });
 
 export async function generateMetadata() {
   const { storeName } = await getStoreConfig();
@@ -18,5 +18,5 @@ export async function generateMetadata() {
 }
 
 export default function StoreLayout({ children }) {
-  return <div lang="id" className={`${figtree.variable} store min-h-dvh bg-bg text-text-main`}>{children}</div>;
+  return <div lang="id" className={`${jakarta.variable} store min-h-dvh bg-bg text-text-main`}>{children}</div>;
 }

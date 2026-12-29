@@ -124,6 +124,8 @@ export async function customerUsage(userId, days) {
       b.units += r.units;
       b.costMicro += r.costMicro;
     }
+    const split = (byDay[day].models ||= {});
+    split[r.model] = (split[r.model] || 0) + r.promptTokens + r.completionTokens;
   }
   // Added up by the database: the rows above stop at the limit.
   const totals = db.get(`SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens, COALESCE(SUM(packageTokens), 0) AS packageTokens, COALESCE(SUM(costMicro), 0) AS costMicro

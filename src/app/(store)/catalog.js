@@ -2,12 +2,25 @@
 
 import { useState } from "react";
 import { modelName, modelTokens, packRates } from "@/lib/store/catalog";
-import { amount, field, KIND, panel, rp, Segments, tok, unitName } from "./ui";
+import { cn } from "@/shared/utils/cn";
+import { amount, field, KIND, panel, rp, SearchField, tok, unitName } from "./ui";
 
 const FEW = 10;
 // [start of the model id, brand]; the first match wins.
 const BRANDS = [["claude", "Claude"], ["gpt-image", "GPT Image"], ["gpt-4o-image", "GPT Image"], ["gpt", "GPT"], ["gemini", "Gemini"], ["veo", "Google"], ["imagen", "Google"], ["nano-banana", "Google"], ["deepseek", "DeepSeek"], ["kimi", "Kimi"], ["glm", "GLM"], ["grok", "Grok"], ["qwen", "Qwen"], ["wan", "Wan"], ["happywan", "Wan"], ["z-image", "Z-Image"], ["minimax", "MiniMax"], ["hailuo", "MiniMax"], ["mimo", "MiMo"], ["muse", "Muse"], ["gemma", "Gemma"], ["nemotron", "Nemotron"], ["hy4", "Hunyuan"], ["mistral", "Mistral"], ["seed", "ByteDance"], ["bytedance", "ByteDance"], ["flux", "Flux"], ["ideogram", "Ideogram"], ["kling", "Kling"], ["pixverse", "PixVerse"], ["ltx", "LTX"], ["vidu", "Vidu"], ["magi", "Magi"], ["happyhorse", "HappyHorse"], ["elevenlabs", "ElevenLabs"], ["suno", "Suno"], ["ace-", "ACE"]];
 export const brandOf = (p) => { const id = p.model.split("/").pop(); return BRANDS.find(([start]) => id.startsWith(start))?.[1] || "Lainnya"; };
+// Pictures in public/providers; makers without one get their first letter.
+const LOGO = { Claude: "claude", GPT: "openai", "GPT Image": "openai", Gemini: "gemini", Google: "gemini", Gemma: "gemini", DeepSeek: "deepseek", Kimi: "kimi", GLM: "glm", Grok: "xai", Qwen: "qwen", Wan: "qwencloud", "Z-Image": "qwencloud", MiniMax: "minimax", MiMo: "xiaomi-mimo", Muse: "muse", Nemotron: "nvidia", Hunyuan: "tencent", Mistral: "mistral", ByteDance: "byteplus", Flux: "black-forest-labs", ElevenLabs: "elevenlabs" };
+/** The logo of a maker, or of the maker of `model`. Decorative: the name always stands next to it. */
+export function Mark({ model, brand = brandOf(model), className }) {
+  const letter = (brand === "Lainnya" && model ? modelName(model) : brand)[0];
+  return (
+    <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-white text-sm font-bold text-[#141517]", className)}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- tiny and already sized */}
+      {LOGO[brand] ? <img src={`/providers/${LOGO[brand]}.png`} alt="" width={20} height={20} loading="lazy" className="size-[62%] object-contain" /> : letter}
+    </span>
+  );
+}
 /** Brands on sale and how many models each has, in the order above. */
 export const brands = (prices) => [...new Set(BRANDS.map(([, name]) => name)), "Lainnya"].map((name) => [name, prices.filter((p) => brandOf(p) === name).length]).filter(([, n]) => n);
 /** The dearest model of each maker, dearest first: the ones people ask about. */
@@ -37,8 +50,8 @@ function priceCells(p, freeDaily) {
   return [<>{rp(p.unitIdr)} per {unitName(p.kind, p.unitPer)}{notes.length > 0 && <span className="block text-xs text-text-muted">{notes.join(" ")}</span>}</>];
 }
 
-export default function Catalog({ prices, freeDaily, className, heading = true, startBrand = "" }) {
-  const [q, setQ] = useState("");
+export default function Catalog({ prices, freeDaily, className, heading = true, startBrand = "", startQuery = "" }) {
+  const [q, setQ] = useState(startQuery);
   const [picked, setKind] = useState(() => prices.find((p) => startBrand && brandOf(p) === startBrand)?.kind || "text");
   const [brandPick, setBrand] = useState(startBrand);
   const [all, setAll] = useState(!heading);
@@ -55,17 +68,23 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
   const text = kind === "text" || !kind;
   return (
     <section id="model" className={className}>
-      <div>
-        {heading && <h2 className="reveal text-4xl leading-[1.02] sm:text-5xl lg:text-6xl">Model dan harga</h2>}
-        <p className={`${heading ? "mt-4 " : ""}max-w-prose text-text-muted`}>{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}{text && prices.some(packable) && " Angka × adalah jumlah token paket yang terpotong per 1 token."}</p>
+      <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-3">
+        {heading && <h2 className="reveal text-3xl sm:text-4xl">Model dan harga</h2>}
+        <p className="max-w-xl text-sm leading-relaxed text-text-muted">{text ? "Harga per 1 juta token, dipotong dari saldo." : "Harga sesuai satuan yang tertulis, dipotong dari saldo saat permintaan dikirim."}{inPackage && " Model bertanda Paket juga bisa dibayar dengan paket."}{text && prices.some(packable) && " Angka × adalah jumlah token paket yang terpotong per 1 token."}</p>
       </div>
       {!prices.length ? <p className={`${panel} mt-6 p-6 text-text-muted`}>Daftar model sedang disiapkan.</p> : (
         <>
-          {kinds.length > 1 && <div className="mt-5 flex"><Segments label="Jenis model" options={kinds.map((k) => [k, match.filter((p) => p.kind === k).length]).filter(([k, n]) => n || k === kind).map(([k, n]) => [k, `${KIND[k]} ${n}`])} value={kind} onChange={(k) => { setKind(k); setBrand(""); }} /></div>}
+          {kinds.length > 1 && (
+            <div role="group" aria-label="Jenis model" className="seg line mt-6 flex overflow-x-auto border-b border-border">
+              {kinds.map((k) => [k, match.filter((p) => p.kind === k).length]).filter(([k, n]) => n || k === kind).map(([k, n]) => (
+                <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setBrand(""); }} className="flex h-11 shrink-0 items-center gap-1.5 px-4 text-sm font-medium text-text-muted hover:text-text-main">{KIND[k]} <span className="tabular-nums opacity-70">{n}</span></button>
+              ))}
+            </div>
+          )}
           {(prices.length > 8 || list.length > 2) && (
-            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
-              {prices.length > 8 && <input aria-label="Cari model" type="search" placeholder="Cari model" className={`${field} sm:max-w-64`} value={q} onChange={(e) => setQ(e.target.value)} />}
-              {list.length > 2 && <select aria-label="Saring menurut pembuat model" className={`${field} sm:max-w-64`} value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">Semua pembuat</option>{list.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}</select>}
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              {prices.length > 8 && <div className="sm:w-80"><SearchField label="Cari model" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
+              {list.length > 2 && <select aria-label="Saring menurut pembuat model" className={`${field} sm:max-w-56`} value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">Semua pembuat</option>{list.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}</select>}
             </div>
           )}
           <div className={`${panel} mt-4 overflow-x-auto`}>
@@ -81,9 +100,10 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
                   return (
                     <tr key={p.model} className="border-b border-border-subtle last:border-0 hover:bg-surface-2">
                       <th scope="row" className="px-4 py-3 font-normal sm:px-6">
-                        <span className="font-semibold">{modelName(p)}</span>
-                        {inPackage && packable(p) && <span className="ml-2 rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-on-primary">Paket</span>}
-                        <span className="block break-all font-mono text-xs text-text-muted">{p.model}</span>
+                        <span className="flex items-center gap-3"><Mark model={p} className="max-sm:hidden" />
+                          <span className="min-w-0"><span className="font-semibold">{modelName(p)}</span>
+                            {inPackage && packable(p) && <span className="ml-2 rounded bg-primary px-1.5 py-0.5 text-xs font-semibold text-on-primary">Paket</span>}
+                            <span className="block break-all font-mono text-xs text-text-muted">{p.model}</span></span></span>
                       </th>
                       {cells.map((c, i) => <td key={i} colSpan={text && cells.length === 1 ? 2 : 1} className="px-3 py-3 text-right tabular-nums last:pr-4 last:sm:pr-6">{c}{p.minIdr > 0 && i === 0 && <span aria-hidden="true">*</span>}{text && cells.length === 2 && packable(p) && <span className="block text-xs text-text-muted">{times(packRates(p)[i])}</span>}</td>)}
                     </tr>
@@ -102,11 +122,12 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
 }
 
 /** Models with the tokens each one comes to; `rows` are [model id, name, note, tokens]. */
-export const TokenList = ({ rows }) => (
-  <ul className="grid gap-x-10 text-sm sm:grid-cols-2">
+export const TokenList = ({ rows, className = "gap-x-10 sm:grid-cols-2" }) => (
+  <ul className={cn("grid text-sm", className)}>
     {rows.map(([id, name, note, tokens]) => (
-      <li key={id} className="flex items-baseline justify-between gap-4 border-b border-border-subtle py-2.5">
-        <span className="min-w-0"><span className="block font-semibold">{name}</span><span className="block text-xs tabular-nums text-text-muted">{note}</span></span>
+      <li key={id} className="flex items-center gap-3 border-b border-border-subtle py-2.5">
+        <Mark model={{ model: id }} />
+        <span className="mr-auto min-w-0"><span className="block font-semibold">{name}</span><span className="block text-xs tabular-nums text-text-muted">{note}</span></span>
         <span className="shrink-0 font-semibold tabular-nums">{tokens > 0 ? `±${tok(tokens)}` : "0"}</span>
       </li>
     ))}

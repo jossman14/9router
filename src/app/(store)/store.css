@@ -1,65 +1,75 @@
-/* The store's own look: a prepaid meter. Yellow and ink, one accent, solid surfaces.
+/* The store's own look: quiet neutral surfaces, hairlines and small corners; yellow only where something is chosen or bought.
    Scoped to .store so the operator dashboard keeps its palette. */
 .store {
   --color-primary: #ffcb05;
   --color-primary-hover: #f2bd00;
-  --color-on-primary: #17181c;
-  --color-brand-500: #17181c;
-  --color-bg: #f4f5f1;
+  --color-on-primary: #141517;
+  --color-brand-500: #141517;
+  --color-bg: #fbfbf9;
   --color-surface: #ffffff;
-  --color-surface-2: #edeee8;
-  --color-surface-3: #dcded5;
-  --color-border: #d3d6cb;
-  --color-border-subtle: #e6e8df;
-  --color-text: #17181c;
-  --color-text-main: #17181c;
-  --color-text-muted: #565a51;
-  --color-text-subtle: #666a60;
+  --color-surface-2: #f3f3ef;
+  --color-surface-3: #e4e4de;
+  --color-border: #e0e0d9;
+  --color-border-subtle: #ecece7;
+  --color-text: #141517;
+  --color-text-main: #141517;
+  --color-text-muted: #55585d;
+  --color-text-subtle: #686b70;
   --color-danger: #b42318;
   --color-success: #0b6b43;
-  --meter: #17181c;
-  --meter-track: #d3d6cb;
+  --meter: #141517;
+  --meter-track: #dcdcd5;
+  /* Chart series, in this order: checked for colour blindness on both surfaces. */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-rest: #a3a5a8;
   font-family: var(--font-store), system-ui, sans-serif;
+  word-spacing: .08em; /* this face sets its spaces narrow */
 }
 .dark .store {
   --color-primary-hover: #ffd940;
-  --color-brand-500: #f3f4ee;
-  --color-bg: #121316;
-  --color-surface: #1a1c20;
-  --color-surface-2: #23262b;
-  --color-surface-3: #33363d;
-  --color-border: #383c43;
-  --color-border-subtle: #282b30;
-  --color-text: #f3f4ee;
-  --color-text-main: #f3f4ee;
-  --color-text-muted: #abafa5;
-  --color-text-subtle: #969a90;
+  --color-brand-500: #f3f3ef;
+  --color-bg: #0f1011;
+  --color-surface: #161719;
+  --color-surface-2: #1f2123;
+  --color-surface-3: #303336;
+  --color-border: #2c2e31;
+  --color-border-subtle: #232527;
+  --color-text: #f3f3ef;
+  --color-text-main: #f3f3ef;
+  --color-text-muted: #a8abaf;
+  --color-text-subtle: #94979c;
   --color-danger: #ff8a7a;
   --color-success: #5fd39b;
   --meter: #ffcb05;
-  --meter-track: #383c43;
+  --meter-track: #34373a;
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-rest: #6f7276;
 }
-/* The meter box and code panel are ink in both themes. */
+/* Code and the closing panel are ink in both themes. */
 .store .ink {
-  --color-surface: #1f2126;
-  --color-surface-2: #2a2d33;
-  --color-surface-3: #3a3e45;
-  --color-border: #44484f;
-  --color-border-subtle: #30343a;
-  --color-text-main: #f3f4ee;
-  --color-text-muted: #b7bbb1;
+  --color-surface: #1c1e20;
+  --color-surface-2: #26282b;
+  --color-surface-3: #35383c;
+  --color-border: #35383c;
+  --color-border-subtle: #282a2d;
+  --color-text-main: #f3f3ef;
+  --color-text-muted: #b0b3b7;
   --meter: #ffcb05;
-  --meter-track: #3a3e45;
-  background: #17181c;
-  color: #f3f4ee;
+  --meter-track: #35383c;
+  background: #141517;
+  color: #f3f3ef;
 }
-.dark .store .ink { background: #1a1c20; }
+.dark .store .ink { background: #161719; }
 
-.store h1, .store h2, .store .wide { font-weight: 800; letter-spacing: -0.03em; text-wrap: balance; }
+.store h1, .store h2, .store .wide { font-weight: 700; letter-spacing: -0.03em; text-wrap: balance; }
 .store .label { font-weight: 500; letter-spacing: 0; }
-.store h3 { font-weight: 700; letter-spacing: -0.01em; }
-.store .readout { font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-.store ::selection { background: #ffcb05; color: #17181c; }
+.store h3 { font-weight: 600; letter-spacing: -0.01em; }
+.store .readout { font-weight: 700; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.store ::selection { background: #ffcb05; color: #141517; }
 .store :is(a, button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--color-text-main); outline-offset: 2px; }
 
 /* Segments, like the display of a prepaid electricity meter. */
@@ -69,7 +79,7 @@
 .store summary { cursor: pointer; list-style: none; }
 .store summary::-webkit-details-marker { display: none; }
 .store dialog::backdrop { background: rgb(0 0 0 / .5); }
-.store section[id] { scroll-margin-top: 5rem; }
+.store section[id] { scroll-margin-top: 4.5rem; }
 
 /* ---- Movement. Everything answers something: arriving, scrolling, pressing or a changed number. Nothing loops except loading. */
 .store {
@@ -78,11 +88,8 @@
 }
 .store :is(a, button, summary, label, tr) { transition: background-color .18s, color .18s, border-color .18s, box-shadow .25s, opacity .18s, transform .25s var(--ease); }
 .store :is(a, button):active:not(:disabled) { transform: scale(.97); }
-.store .lift { transition: transform .3s var(--ease), box-shadow .3s var(--ease), border-color .2s; }
-@media (hover: hover) { .store .lift:hover { transform: translateY(-4px); border-color: var(--color-text-main); box-shadow: 0 18px 32px -22px rgb(0 0 0 / .45); } }
 
 .store .rise { animation: rise .6s var(--ease) backwards; }
-.store .plug-in { animation: plug-in .8s var(--ease) backwards; }
 .store .meter > span { animation: fill .9s var(--ease) backwards; }
 .store .sprout { transform-origin: bottom; animation: sprout .6s var(--ease) backwards; }
 .store .pop { display: inline-block; animation: pop .3s var(--ease); }
@@ -93,14 +100,10 @@
 .store .enter > * > :nth-child(3) { animation-delay: .1s; }
 .store .enter > * > :nth-child(n + 4) { animation-delay: .15s; }
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
-@keyframes plug-in { from { opacity: 0; transform: translate(48px, 24px) rotate(4deg); } }
 @keyframes fill { from { width: 0; } }
 @keyframes sprout { from { transform: scaleY(0); } }
 @keyframes pop { from { opacity: 0; transform: scale(.6); } }
 @keyframes wait { from { opacity: .45; } }
-
-/* The hero meter leans towards the pointer. */
-.store .tilt { transform: perspective(900px) rotateX(calc(var(--y, 0) * -7deg)) rotateY(calc(var(--x, 0) * 9deg)); transition: transform .4s var(--ease); }
 
 /* Opening an answer or a package slides instead of jumping. */
 .store details::details-content { height: 0; overflow: clip; transition: height .3s var(--ease), content-visibility .3s allow-discrete; }
@@ -109,32 +112,29 @@
 
 /* The mark behind the chosen option slides to the next one. Older browsers colour the button itself. */
 .store .seg > [aria-pressed="true"] { background: var(--seg, var(--color-text-main)); color: var(--seg-text, var(--color-bg)); }
+.store .line { --seg-text: var(--color-text-main); }
+.store .line > [aria-pressed="true"] { background: none; box-shadow: inset 0 -2px var(--color-text-main); }
 @supports (anchor-scope: --seg) {
+  .store .line > [aria-pressed="true"] { box-shadow: none; }
   .store .seg { position: relative; isolation: isolate; anchor-scope: --seg; }
   .store .seg > [aria-pressed="true"] { anchor-name: --seg; background: none; }
   .store .seg::before {
     content: ""; position: absolute; z-index: -1; position-anchor: --seg; border-radius: .5rem; background: var(--seg, var(--color-text-main));
     top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height); transition: top .35s var(--ease), left .35s var(--ease), width .35s var(--ease);
   }
+  .store .line::before { top: auto; bottom: 0; height: 2px; border-radius: 0; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   html:has(.landing) { scroll-behavior: smooth; }
   /* Tied to the scroll itself, without a script. Browsers that lack it show everything at once. */
   @supports (animation-timeline: view()) {
-    .store .reveal { animation: reveal linear both; animation-timeline: view(); animation-range: entry 0px entry 240px; }
+    .store .reveal { animation: reveal linear both; animation-timeline: view(); animation-range: entry 0px entry 200px; }
     .store .cable { transform-origin: top; animation: cable linear both; animation-timeline: view(); animation-range: entry 100% cover 50%; }
-    /* The front page's header belongs to the yellow field until the page moves. */
-    .store .head-start { animation: head linear both; animation-timeline: scroll(root); animation-range: 0px 90px; }
   }
 }
-@keyframes reveal { from { opacity: 0; transform: translateY(48px); } }
+@keyframes reveal { from { opacity: 0; transform: translateY(24px); } }
 @keyframes cable { from { transform: scaleY(0); } }
-@keyframes head {
-  /* All at once near the end: halfway between the two, the text would be unreadable. */
-  0%, 98% { background: #ffcb05; border-color: #ffcb05; --color-bg: #ffcb05; --color-text-main: #17181c; --color-text-muted: #3d3a24; --color-surface-2: #f2bd00; --color-primary: #17181c; --color-primary-hover: #33343a; --color-on-primary: #ffcb05; }
-}
 @media (prefers-reduced-motion: reduce) {
   .store *, .store *::before, .store ::details-content { transition: none !important; animation: none !important; }
-  .store .tilt { transform: none; }
 }

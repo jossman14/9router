@@ -8,7 +8,7 @@ import { PackageTokens, packageTerms, tokenRange } from "../catalog";
 import { amount as amountOf, api, field, Field, Count, Icon, KIND, Notice, panel, rp, Segments, StoreFooter, StoreHeader, tok, unitPrice, useAction, VerifyBanner } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
-const box = "rounded-2xl border border-border bg-surface has-checked:border-text-main has-checked:ring-1 has-checked:ring-text-main has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-text-main";
+const box = "rounded-xl border border-border bg-surface has-checked:border-text-main has-checked:ring-1 has-checked:ring-text-main has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-text-main";
 const option = "flex cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60";
 const radio = "mt-1 size-5 shrink-0 accent-text-main";
 
@@ -45,7 +45,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
     <>
       <StoreHeader name={config.storeName} user={user} next={here} />
       <main id="isi" className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6 lg:pt-12">
-        <h1 className="text-4xl">Beli token</h1>
+        <h1 className="text-3xl sm:text-4xl">Beli token</h1>
         <div className="mt-6 flex flex-col gap-3 empty:hidden">
           {user?.mustVerify && <VerifyBanner email={user.email} />}
           {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
@@ -68,7 +68,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
               : <TopupChoice min={config.minTopupIdr} prices={prices} value={value} onChange={setValue} />}
           </div>
 
-          <section aria-label="Ringkasan" className={`${panel} sticky bottom-3 z-10 rounded-2xl p-5 shadow-lg lg:top-24 lg:bottom-auto lg:self-start lg:shadow-none`}>
+          <section aria-label="Ringkasan" className={`${panel} sticky bottom-3 z-10 rounded-xl p-4 shadow-lg lg:p-5 lg:top-24 lg:bottom-auto lg:self-start lg:shadow-none`}>
             <h2 className="hidden text-lg lg:block">Ringkasan</h2>
             <div className="flex items-center justify-between gap-3 lg:mt-4">
               <p className="min-w-0 text-sm">{way === "paket" ? pkg ? <><b className="block">{pkg.name}</b>{amountOf(pkg.kind, pkg.tokenQuota * qty)}{pkg.kind === "text" && " paket"}</> : "Belum ada paket" : <b>Isi saldo</b>}</p>
@@ -80,7 +80,7 @@ export default function Buy({ packages, prices, topupOpen, user, config, wanted 
             <Button type="submit" size="lg" fullWidth className="mt-4" loading={busy} disabled={!!closed || user?.mustVerify || (way === "paket" && (!pkg || !canBuy(pkg)))}>
               {!user ? "Daftar dan bayar" : user.mustVerify ? "Verifikasi email dulu" : config.autoPay ? "Bayar dengan QRIS" : "Buat pesanan"}
             </Button>
-            <p className="mt-3 text-sm text-text-muted">{user ? (config.autoPay ? "Aktif otomatis setelah dibayar. Tidak diperpanjang sendiri." : "Aktif setelah pembayaran diperiksa.") : <>Sudah punya akun? <Link className="font-semibold text-text-main underline underline-offset-4" href={`/masuk?next=${encodeURIComponent(here)}`}>Masuk</Link></>}</p>
+            <p className={`mt-3 text-sm text-text-muted ${user ? "max-lg:hidden" : ""}`}>{user ? (config.autoPay ? "Aktif otomatis setelah dibayar. Tidak diperpanjang sendiri." : "Aktif setelah pembayaran diperiksa.") : <>Sudah punya akun? <Link className="font-semibold text-text-main underline underline-offset-4" href={`/masuk?next=${encodeURIComponent(here)}`}>Masuk</Link></>}</p>
           </section>
         </form>
       </main>
@@ -135,7 +135,7 @@ function PackageChoice({ packages, prices, value, qty, onChange }) {
 /** Opens under a package: what it comes to for every model it covers. */
 const PerModel = ({ models, pkg, qty }) => (
   <details className="group border-t border-border-subtle">
-    <summary className="flex min-h-12 items-center justify-between gap-3 rounded-b-2xl px-5 text-sm font-semibold hover:bg-surface-2">
+    <summary className="flex min-h-12 items-center justify-between gap-3 rounded-b-xl px-5 text-sm font-semibold hover:bg-surface-2">
       <span>Dapat berapa token di tiap model?<span className="sr-only"> Paket {pkg.name}</span> <span className="font-normal text-text-muted">{models.length} model</span></span><Icon name="expand_more" className="group-open:rotate-180" />
     </summary>
     <div className="px-5 pb-5">
@@ -161,7 +161,7 @@ function TopupChoice({ min, prices, value, onChange }) {
       </div>
       <div className="mt-4 max-w-xs"><Field label="Nominal lain" hint={`Paling sedikit ${rp(min)}.`}><input className={field} type="number" inputMode="numeric" min={min} step="1000" required value={value} onChange={(e) => onChange(e.target.value)} /></Field></div>
       {m && (
-        <div className={`${panel} mt-6 rounded-2xl p-5`}>
+        <div className={`${panel} mt-6 rounded-xl p-5`}>
           <div className="max-w-xs"><Field label="Kira-kira dapat berapa?"><select className={field} value={model} onChange={(e) => setModel(e.target.value)}>{paid.map((p) => <option key={p.model} value={p.model}>{modelName(p)}</option>)}</select></Field></div>
           <p className="readout mt-4 text-3xl">±{tok(balanceTokens(m, amount))} token</p>
           <p className="mt-1 text-sm text-text-muted">Perkiraan untuk 3 token input per 1 token output.{m.minIdr > 0 && ` Model ini menagih paling sedikit ${rp(m.minIdr)} per permintaan, jadi permintaan pendek lebih boros.`}</p>

@@ -11,6 +11,7 @@ import { Bars, lastDays } from "./bars";
 
 const linkBtn = "inline-flex h-11 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover";
 const lineBtn = "inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2";
+const textBtn = "inline-flex h-11 items-center rounded-lg px-3 text-sm font-semibold hover:bg-surface-2";
 const CHECK_MS = 5000;
 
 /** Tokens left and bought across the running text packages. */
@@ -37,58 +38,69 @@ export function Overview({ me }) {
   const done = steps.filter(([, ok]) => ok).length;
 
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8">
       {me.pendingOrders > 0 && <Notice tone="info">{me.pendingOrders} pesanan belum dibayar. <Link className="font-semibold underline" href="/akun/pesanan">Lanjutkan pembayaran</Link></Notice>}
       {next && usage.data && (
-        <section className="rounded-3xl bg-primary p-6 text-on-primary sm:p-8">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-6"><h2 className="text-2xl sm:text-3xl">{fresh ? "Mulai dalam beberapa langkah" : "Tinggal sedikit lagi"}</h2><p className="text-sm font-semibold tabular-nums">{done} dari {steps.length} selesai</p></div>
-          <ol className="mt-6 grid gap-2 lg:auto-cols-fr lg:grid-flow-col">
+        <section className={`${panel} overflow-hidden`}>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 border-b border-border px-4 py-4 sm:px-6"><h2 className="text-lg">{fresh ? "Mulai dalam beberapa langkah" : "Tinggal sedikit lagi"}</h2><p className="text-sm tabular-nums text-text-muted">{done} dari {steps.length} selesai</p></div>
+          <ol className="divide-y divide-border-subtle lg:grid lg:auto-cols-fr lg:grid-flow-col lg:divide-x lg:divide-y-0">
             {steps.map((s, i) => (
-              <li key={s[0]} className={cn("flex items-center gap-3 rounded-2xl p-4 lg:flex-col lg:items-start lg:gap-6", s === next ? "bg-on-primary text-primary" : "bg-on-primary/10")}>
-                <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-full text-sm font-bold", s[1] ? "bg-on-primary text-primary" : s === next ? "bg-primary text-on-primary" : "border-2 border-on-primary/40")}>{s[1] ? <Icon name="check" className="pop" /> : i + 1}</span>
-                <span className="mr-auto font-semibold">{s[0]}<span className="sr-only">{s[1] ? ", selesai" : ", belum"}</span></span>
-                {s === next && s[2] && <Link href={s[2]} className={cn(linkBtn, "lg:w-full lg:justify-center")}>Lanjut</Link>}
+              <li key={s[0]} className="flex items-center gap-3 p-4 text-sm sm:px-6 lg:flex-col lg:items-start lg:py-6">
+                <span aria-hidden="true" className={cn("grid size-8 shrink-0 place-items-center rounded-lg font-semibold", s[1] ? "bg-text-main text-bg" : s === next ? "bg-primary text-on-primary" : "border border-border text-text-muted")}>{s[1] ? <Icon name="check" className="pop" /> : i + 1}</span>
+                <span className={cn("mr-auto", s === next ? "font-semibold" : "text-text-muted")}>{s[0]}<span className="sr-only">{s[1] ? ", selesai" : ", belum"}</span></span>
+                {s === next && s[2] && <Link href={s[2]} className={cn(linkBtn, "lg:mt-2")}>Lanjut</Link>}
               </li>
             ))}
           </ol>
         </section>
       )}
 
-      {!fresh && <div className={cn("grid gap-4", total > 0 && "xl:grid-cols-[1.7fr_1fr]")}>
-        {total > 0 && <section className="ink rounded-3xl p-6 sm:p-8">
-          <h2 className="label text-base text-text-muted">Token paket tersisa</h2>
-          <p className="readout mt-2 text-[clamp(3rem,10vw,6rem)] leading-none text-primary"><Count value={left} from={0} /></p>
-          <Meter left={left} total={total} label="Token paket tersisa" className="mt-8 h-6" />
-          <p className="mt-4 text-sm text-text-muted">
-            Dari {tok(total)}.{perDay > 0 && ` Cukup untuk sekitar ${Math.max(1, Math.round(left / perDay)).toLocaleString("id-ID")} hari dengan pemakaian seminggu terakhir.`}
-          </p>
-        </section>}
-        <section className={`${panel} flex flex-col rounded-3xl p-6 sm:p-8`}>
-          <h2 className="label text-base text-text-muted">Saldo</h2>
-          <p className="readout mt-2 text-4xl sm:text-5xl"><Count value={balance} format={rpMicro} from={0} /></p>
-          <p className="mt-3 text-sm leading-relaxed text-text-muted">Dipakai untuk model tanpa tanda Paket, atau setelah paketmu habis. Tidak kedaluwarsa.</p>
-          <div className="mt-auto flex flex-wrap gap-2 pt-6"><Link href="/beli?saldo=50000" className={linkBtn}>Isi saldo</Link><Link href="/akun/saldo" className={lineBtn}>Riwayat</Link></div>
-        </section>
-      </div>}
-
-      {!fresh && <LeftPerModel me={me} used={usage.data?.models || []} />}
-
-      {!fresh && <div className="grid gap-10 xl:grid-cols-2 xl:gap-6">
-        <section className="flex min-w-0 flex-col">
-          <h2 className="text-2xl">Paket saya</h2>
-          {!running.length && <div className="mt-4"><Empty art="kosong" title="Belum ada paket aktif">Paket memberi token tetap dengan harga lebih mudah ditebak. Tanpa paket, permintaan memakai saldo.<Link className={linkBtn} href="/beli">Lihat paket</Link></Empty></div>}
-          <ul className="mt-4 grid flex-1 gap-4">{running.map((s) => <Sub key={s.id} sub={s} />)}</ul>
-          {ended.length > 0 && (
-            <details className="mt-4"><summary className="flex h-11 items-center gap-1 text-sm font-semibold"><Icon name="expand_more" />Paket yang sudah selesai ({ended.length})</summary>
-              <ul className="mt-2 flex flex-col gap-1 text-sm text-text-muted">{ended.map((s) => <li key={s.id}>{s.name}, {s.tokensUsed >= s.tokenQuota ? "habis terpakai" : `berakhir ${when(s.expiresAt)}`}</li>)}</ul>
-            </details>
+      {!fresh && (
+        <section aria-label="Sisa dan pemakaian" className={cn(panel, "grid divide-y divide-border lg:divide-x lg:divide-y-0", total > 0 ? "lg:grid-cols-[1.4fr_1fr_1fr]" : "lg:grid-cols-2")}>
+          {total > 0 && (
+            <div className="flex flex-col p-5 sm:p-6">
+              <h2 className="label text-sm text-text-muted">Token paket tersisa</h2>
+              <p className="readout mt-1 text-4xl sm:text-5xl"><Count value={left} from={0} /></p>
+              <Meter left={left} total={total} label="Token paket tersisa" className="mt-5" />
+              <p className="mt-3 text-sm text-text-muted">Dari {tok(total)}.{perDay > 0 && ` Cukup sekitar ${Math.max(1, Math.round(left / perDay)).toLocaleString("id-ID")} hari dengan pemakaian seminggu terakhir.`}</p>
+            </div>
           )}
+          <div className="flex flex-col p-5 sm:p-6">
+            <h2 className="label text-sm text-text-muted">Saldo</h2>
+            <p className="readout mt-1 text-3xl"><Count value={balance} format={rpMicro} from={0} /></p>
+            <p className="mt-2 text-sm text-text-muted">Untuk semua model, tidak kedaluwarsa.</p>
+            <div className="mt-auto flex flex-wrap gap-2 pt-5"><Link href="/beli?saldo=50000" className={lineBtn}>Isi saldo</Link><Link href="/akun/saldo" className={textBtn}>Riwayat</Link></div>
+          </div>
+          <div className="flex flex-col p-5 sm:p-6">
+            <h2 className="label text-sm text-text-muted">Terpakai 7 hari terakhir</h2>
+            <p className="readout mt-1 text-3xl">{usage.data ? <Count value={usage.data.totals.tokens} from={0} /> : "…"}</p>
+            <p className="mt-2 text-sm text-text-muted">{usage.data ? `${usage.data.totals.requests.toLocaleString("id-ID")} permintaan` : usage.error ? "Belum bisa dimuat" : "Memuat"}</p>
+            <div className="mt-auto flex flex-wrap gap-2 pt-5"><Link href="/akun/pemakaian" className={lineBtn}>Rincian</Link></div>
+          </div>
         </section>
-        <section className="flex min-w-0 flex-col">
-          <div className="flex items-baseline justify-between"><h2 className="text-2xl">Terpakai 7 hari terakhir</h2><Link className="text-sm font-semibold underline underline-offset-4" href="/akun/pemakaian">Rincian</Link></div>
-          {usage.data ? <Bars days={days} className="mt-4 flex-1" /> : usage.error ? <LoadError error={usage.error} reload={usage.reload} /> : <Loading what="pemakaian" />}
-        </section>
-      </div>}
+      )}
+
+      {!fresh && (
+        <div className="grid items-start gap-x-6 gap-y-8 xl:grid-cols-[1.25fr_1fr]">
+          <LeftPerModel me={me} used={usage.data?.models || []} />
+          <div className="flex min-w-0 flex-col gap-8">
+            <section>
+              <h2 className="text-lg">Paket saya</h2>
+              {running.length ? <ul className="mt-3 grid gap-3">{running.map((s) => <Sub key={s.id} sub={s} />)}</ul>
+                : <div className={`${panel} mt-3 p-5 text-sm`}><p className="font-semibold">Belum ada paket aktif</p><p className="mt-1 text-text-muted">Tanpa paket, permintaan memakai saldo.</p><Link className={cn(lineBtn, "mt-4")} href="/beli">Lihat paket</Link></div>}
+              {ended.length > 0 && (
+                <details className="mt-2"><summary className="flex h-11 items-center gap-1 text-sm font-semibold"><Icon name="expand_more" />Paket yang sudah selesai ({ended.length})</summary>
+                  <ul className="mt-2 flex flex-col gap-1 text-sm text-text-muted">{ended.map((s) => <li key={s.id}>{s.name}, {s.tokensUsed >= s.tokenQuota ? "habis terpakai" : `berakhir ${when(s.expiresAt)}`}</li>)}</ul>
+                </details>
+              )}
+            </section>
+            <section>
+              <h2 className="text-lg">Token per hari</h2>
+              {usage.data ? <Bars days={days} className="mt-3" /> : usage.error ? <LoadError error={usage.error} reload={usage.reload} /> : <Loading what="pemakaian" />}
+            </section>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -109,10 +121,10 @@ function LeftPerModel({ me, used }) {
   if (!rows.length) return null;
   const weekly = me.subs.some((s) => s.usable && s.kind === "text" && s.weeklyQuota > 0);
   return (
-    <section>
-      <h2 className="text-2xl">Sisa token per model</h2>
+    <section className="min-w-0">
+      <h2 className="text-lg">Sisa token per model</h2>
       <p className="mt-1 max-w-prose text-sm leading-relaxed text-text-muted">Perkiraan kalau sisa{weekly ? " jatah minggu ini" : ""} dipakai di satu model saja, dengan 3 token input per 1 token output. Memakai satu model juga mengurangi sisa model lain. <Link className="font-semibold text-text-main underline underline-offset-4" href="/akun/katalog">Lihat potongan tiap model</Link></p>
-      <div className={`${panel} mt-4 rounded-3xl px-5 py-3 sm:px-8 sm:py-5`}><TokenList rows={all ? rows : rows.slice(0, FEW)} /></div>
+      <div className={`${panel} mt-3 px-4 py-1.5 sm:px-5`}><TokenList rows={all ? rows : rows.slice(0, FEW)} className="[&>li:last-child]:border-0" /></div>
       {!all && rows.length > FEW && <button type="button" onClick={() => setAll(true)} className="mt-3 h-11 rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Lihat semua {rows.length} model</button>}
     </section>
   );
@@ -122,7 +134,7 @@ function Sub({ sub: s }) {
   const left = s.tokenQuota - s.tokensUsed;
   const weekLeft = Math.min(left, s.weeklyQuota - s.weekUsed);
   return (
-    <li className={`${panel} flex flex-col justify-center rounded-2xl p-5 sm:p-6`}>
+    <li className={`${panel} p-5`}>
       <div className="flex items-baseline justify-between gap-3"><h3>{s.name}</h3><span className="text-sm text-text-muted">{KIND[s.kind]}</span></div>
       <p className="mt-3 text-sm"><span className="readout text-2xl">{amountOf(s.kind, left)}</span> <span className="text-text-muted">dari {tok(s.tokenQuota)}</span></p>
       <Meter left={left} total={s.tokenQuota} label={`Sisa ${s.name}`} className="mt-3" />
@@ -152,15 +164,15 @@ export function Orders({ reloadMe }) {
     <div className="flex flex-col gap-8">
       {paid && <div role="status"><Empty art="lunas" title="Pembayaran masuk">{paid} sudah aktif. Langkah berikutnya: pasang kuncimu di aplikasi.<Link className={linkBtn} href="/akun/kunci">Buka kunci API</Link></Empty></div>}
       {open.map((o) => (
-        <section key={o.id} aria-label={`Pesanan ${o.packageName}`} className={`${panel} rounded-2xl p-5 sm:p-7`}>
+        <section key={o.id} aria-label={`Pesanan ${o.packageName}`} className={`${panel} p-5 sm:p-6`}>
           <OrderHead order={o} />
           {!o.claimedAt && (o.gatewayId ? <AutoPay order={o} onPaid={() => { setPaid(o.packageName); refresh(); }} onDone={refresh} /> : <ManualPay order={o} payment={data.payment} onDone={refresh} />)}
         </section>
       ))}
       {rest.length > 0 && (
         <section>
-          <h2 className="text-xl">Riwayat</h2>
-          <ul className={`${panel} mt-4 divide-y divide-border-subtle rounded-2xl`}>{rest.map((o) => <li key={o.id} className="p-4 sm:px-6"><OrderHead order={o} /></li>)}</ul>
+          <h2 className="text-lg">Riwayat</h2>
+          <ul className={`${panel} mt-4 divide-y divide-border-subtle`}>{rest.map((o) => <li key={o.id} className="p-4 sm:px-6"><OrderHead order={o} /></li>)}</ul>
         </section>
       )}
     </div>
@@ -276,14 +288,14 @@ export function Wallet({ me, reloadMe }) {
 
   return (
     <div className="flex flex-col gap-10">
-      <section className="ink flex flex-wrap items-end justify-between gap-6 rounded-3xl p-6 sm:p-8">
-        <div><h2 className="label text-base text-text-muted">Saldo sekarang</h2><p className="readout mt-2 text-5xl text-primary sm:text-6xl"><Count value={me.user.balanceMicro} format={rpMicro} from={0} /></p></div>
+      <section className={`${panel} flex flex-wrap items-end justify-between gap-6 p-5 sm:p-6`}>
+        <div><h2 className="label text-sm text-text-muted">Saldo sekarang</h2><p className="readout mt-1 text-4xl sm:text-5xl"><Count value={me.user.balanceMicro} format={rpMicro} from={0} /></p></div>
         <Link href="/beli?saldo=50000" className={linkBtn}>Isi saldo</Link>
       </section>
 
       {info.data?.packages.some((p) => p.usable && p.maxQty > 0) && (
         <section>
-          <h2 className="text-xl">Beli paket dengan saldo</h2>
+          <h2 className="text-lg">Beli paket dengan saldo</h2>
           {me.discountPct > 0 && <p className="text-sm text-text-muted">Potongan pelanggan setia {me.discountPct}% sudah dihitung.</p>}
           <ul className={`${panel} mt-3 divide-y divide-border-subtle`}>
             {info.data.packages.filter((p) => p.usable && p.maxQty > 0).map((p) => (
@@ -307,7 +319,7 @@ export function Wallet({ me, reloadMe }) {
           setMsg(`Kode diterima: ${[r.amountIdr && rp(r.amountIdr), r.packageName && `paket ${r.packageName}`].filter(Boolean).join(" dan ")}.`);
           setCode(""); refresh();
         }); }}>
-          <h2 className="text-xl">Tukar kode</h2>
+          <h2 className="text-lg">Tukar kode</h2>
           <Field label="Kode"><input className={field} required value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" /></Field>
           <Notice>{redeem.error}</Notice>
           <Button type="submit" size="lg" variant="secondary" loading={redeem.busy}>Tukar</Button>
@@ -315,7 +327,7 @@ export function Wallet({ me, reloadMe }) {
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); gift.run(async () => {
           setGiftCode((await api("store/gift", { amountIdr: Number(amount) })).code); setAmount(""); refresh();
         }); }}>
-          <h2 className="text-xl">Kirim hadiah</h2>
+          <h2 className="text-lg">Kirim hadiah</h2>
           <Field label="Nominal dari saldomu" hint="Kamu dapat kode sekali pakai untuk dibagikan."><input className={field} type="number" inputMode="numeric" min={1000} required value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
           <Notice>{gift.error}</Notice>
           <Button type="submit" size="lg" variant="secondary" loading={gift.busy}>Buat kode hadiah</Button>
@@ -324,7 +336,7 @@ export function Wallet({ me, reloadMe }) {
       </div>
 
       <section>
-        <h2 className="text-xl">Riwayat saldo</h2>
+        <h2 className="text-lg">Riwayat saldo</h2>
         <p className="text-sm text-text-muted">Potongan karena pemakaian ada di halaman pemakaian.</p>
         {!data ? (error ? <LoadError error={error} reload={reload} /> : <Loading what="riwayat" />)
           : !data.ledger.length ? <p className="mt-3 text-text-muted">Belum ada perubahan saldo.</p> : (
