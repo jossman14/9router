@@ -55,7 +55,11 @@ export default function Catalog({ prices, freeDaily, className, heading = true, 
   const [picked, setKind] = useState(() => prices.find((p) => startBrand && brandOf(p) === startBrand)?.kind || "text");
   const [brandPick, setBrand] = useState(startBrand);
   const [all, setAll] = useState(!heading);
-  const match = prices.filter((p) => `${p.model} ${modelName(p)} ${brandOf(p)} ${KIND[p.kind]}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const find = (words) => prices.filter((p) => ` ${p.model} ${modelName(p)} ${brandOf(p)} ${KIND[p.kind]}`.toLowerCase().includes(words));
+  const term = q.trim().toLowerCase();
+  // Words that start with the term win: "kling" should not open on "Inkling".
+  const starts = find(` ${term}`);
+  const match = starts.length ? starts : find(term);
   const kinds = kindsOf(prices);
   // A search that only finds another kind moves there instead of showing nothing.
   const kind = [picked, ...kinds].find((k) => match.some((p) => p.kind === k)) || (kinds.includes(picked) ? picked : kinds[0]);

@@ -3,7 +3,7 @@
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 
-export default function ThemeToggle({ className, variant = "default" }) {
+export default function ThemeToggle({ className, variant = "default", labels = ["Switch to light mode", "Switch to dark mode"] }) {
   const { isDark, toggleTheme } = useTheme();
 
   const variants = {
@@ -25,8 +25,8 @@ export default function ThemeToggle({ className, variant = "default" }) {
       type="button"
       onClick={toggleTheme}
       className={cn(variants[variant], className)}
-      aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
-      title={`Switch to ${isDark ? "light" : "dark"} mode`}
+      aria-label={labels[isDark ? 0 : 1]}
+      title={labels[isDark ? 0 : 1]}
     >
       <span
         className={cn(

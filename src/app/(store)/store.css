@@ -27,6 +27,7 @@
   font-family: var(--font-store), system-ui, sans-serif;
   word-spacing: .08em; /* this face sets its spaces narrow */
 }
+.store :is(button, input, select, textarea) { word-spacing: inherit; }
 .dark .store {
   --color-primary-hover: #ffd940;
   --color-brand-500: #f3f3ef;

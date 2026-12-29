@@ -227,7 +227,7 @@ export function StoreHeader({ name, user, links, action = ["/akun", "Akun saya"]
           </form>
         )}
         {links && <nav aria-label="Halaman ini" className="ml-auto hidden md:flex">{links.map(([href, label]) => <a key={href} href={href} className={cn(headLink, "text-text-muted hover:text-text-main")}>{label}</a>)}</nav>}
-        <ThemeToggle className={cn("size-10 rounded-lg hover:bg-surface-2 dark:hover:bg-surface-2", links ? "max-md:ml-auto" : "ml-auto")} />
+        <ThemeToggle labels={["Tampilan terang", "Tampilan gelap"]} className={cn("size-10 rounded-lg hover:bg-surface-2 dark:hover:bg-surface-2", links ? "max-md:ml-auto" : "ml-auto")} />
         {user ? <Link href={action[0]} className={headButton}>{action[1]}</Link> : (
           <>
             <Link href={`/masuk${back}`} className={headLink}>Masuk</Link>
