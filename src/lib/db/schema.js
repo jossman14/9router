@@ -4,7 +4,7 @@
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
 // The fork also tracks its additional columns for pre-change backups.
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -297,6 +297,7 @@ export const TABLES = {
       balanceMicro: "INTEGER DEFAULT 0",
       refCode: "TEXT",
       referredBy: "TEXT",
+      emailVerifiedAt: "TEXT",
       createdAt: "TEXT NOT NULL",
       updatedAt: "TEXT NOT NULL",
     },
@@ -308,7 +309,11 @@ export const TABLES = {
       name: "TEXT NOT NULL",
       description: "TEXT",
       priceIdr: "INTEGER DEFAULT 0",
+      // What tokenQuota counts: 'text' = tokens, 'image' or 'video' = finished results.
+      kind: "TEXT DEFAULT 'text'",
       tokenQuota: "INTEGER DEFAULT 0",
+      // Most that can be used in each 7 days from the start; 0 = no weekly limit.
+      weeklyQuota: "INTEGER DEFAULT 0",
       allowedModels: "TEXT DEFAULT '[]'",
       rpm: "INTEGER DEFAULT 60",
       maxKeys: "INTEGER DEFAULT 3",
@@ -325,8 +330,13 @@ export const TABLES = {
       userId: "TEXT NOT NULL",
       packageId: "TEXT",
       packageName: "TEXT",
+      kind: "TEXT DEFAULT 'text'",
       tokenQuota: "INTEGER DEFAULT 0",
       tokensUsed: "INTEGER DEFAULT 0",
+      weeklyQuota: "INTEGER DEFAULT 0",
+      // weekUsed counts only while weekIndex is the current week.
+      weekIndex: "INTEGER DEFAULT 0",
+      weekUsed: "INTEGER DEFAULT 0",
       allowedModels: "TEXT DEFAULT '[]'",
       rpm: "INTEGER DEFAULT 60",
       maxKeys: "INTEGER DEFAULT 3",
@@ -356,6 +366,8 @@ export const TABLES = {
       note: "TEXT",
       claimedAt: "TEXT",
       paidAt: "TEXT",
+      gatewayId: "TEXT",
+      gatewayExpiresAt: "TEXT",
       createdBy: "TEXT",
       createdAt: "TEXT NOT NULL",
       updatedAt: "TEXT NOT NULL",
@@ -388,6 +400,9 @@ export const TABLES = {
       label: "TEXT",
       inputIdr: "INTEGER DEFAULT 0",
       outputIdr: "INTEGER DEFAULT 0",
+      kind: "TEXT DEFAULT 'text'",
+      unitIdr: "INTEGER DEFAULT 0", // per image or video
+      maxSeconds: "INTEGER DEFAULT 0", // longest video sold at that price
       isFree: "INTEGER DEFAULT 0",
       isActive: "INTEGER DEFAULT 1",
       sortOrder: "INTEGER DEFAULT 0",
@@ -404,9 +419,22 @@ export const TABLES = {
       completionTokens: "INTEGER DEFAULT 0",
       packageTokens: "INTEGER DEFAULT 0",
       costMicro: "INTEGER DEFAULT 0",
+      units: "INTEGER DEFAULT 0", // images or videos
+      subId: "TEXT", // package that paid for them
       createdAt: "TEXT NOT NULL",
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_su_user ON storeUsage(userId, createdAt)"],
+  },
+  // Video jobs started by a customer: who may poll them, on which account, and what to refund if they fail.
+  storeJobs: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      userId: "TEXT NOT NULL",
+      usageId: "INTEGER NOT NULL",
+      provider: "TEXT NOT NULL",
+      connectionId: "TEXT",
+      createdAt: "TEXT NOT NULL",
+    },
   },
   storeCodes: {
     columns: {

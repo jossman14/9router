@@ -496,7 +496,7 @@ export async function saveRequestUsage(entry) {
       );
 
       // Same transaction as the usage row: a customer is never metered without being charged.
-      chargeStoreUsage(db, { apiKey: entry.apiKey, model: billedModel, promptTokens, completionTokens, at: entry.timestamp });
+      if (!entry.prepaid) chargeStoreUsage(db, { apiKey: entry.apiKey, model: billedModel, promptTokens, completionTokens, at: entry.timestamp });
 
       const dateKey = getLocalDateKey(entry.timestamp);
       const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);

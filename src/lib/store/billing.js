@@ -1,26 +1,48 @@
 // What a store customer may call and how each request is paid for.
 // Order of payment: free model → package tokens (soonest expiry first) → balance.
+// Text is charged after the answer, by tokens. Images and videos are reserved
+// before the request and given back if it fails.
 // No imports from the usage repo: it imports this file.
+import crypto from "node:crypto";
 import { getAdapter } from "../db/driver.js";
 import { getStoreConfig } from "./config.js";
 
 export const MICRO = 1_000_000;
+const WEEK_MS = 7 * 86_400_000;
 const FORGIVEN_OVERSHOOT_TOKENS = 20_000;
 
 const parseModels = (json) => {
   try { const a = JSON.parse(json || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
 };
 
-/** Usable packages of a customer, soonest expiry first. Sync: runs inside the usage transaction. */
+/**
+ * Running packages of a customer, soonest expiry first. `available` is what can be
+ * used right now (0 = this week's share is gone). Sync: runs inside the usage transaction.
+ */
 export function activeSubs(db, userId, now = new Date().toISOString()) {
   return db.all(
     `SELECT * FROM subscriptions WHERE userId = ? AND status = 'active' AND tokensUsed < tokenQuota
        AND (expiresAt IS NULL OR expiresAt > ?) ORDER BY COALESCE(expiresAt, '9999') ASC, createdAt ASC`,
     [userId, now]
-  ).map((s) => ({ ...s, models: parseModels(s.allowedModels) }));
+    ).map((s) => {
+    const start = Date.parse(s.startedAt);
+    const week = Math.max(0, Math.floor((Date.parse(now) - start) / WEEK_MS));
+    const weekUsed = s.weekIndex === week ? s.weekUsed : 0;
+    const left = s.tokenQuota - s.tokensUsed;
+    return {
+      ...s, models: parseModels(s.allowedModels), weekIndex: week, weekUsed,
+      weekResetsAt: s.weeklyQuota > 0 ? new Date(start + (week + 1) * WEEK_MS).toISOString() : null,
+      available: s.weeklyQuota > 0 ? Math.max(0, Math.min(left, s.weeklyQuota - weekUsed)) : left,
+    };
+  });
 }
 
-const covers = (sub, model) => sub.models.length === 0 || sub.models.includes(model);
+function spend(db, sub, amount, at) {
+  db.run(`UPDATE subscriptions SET tokensUsed = tokensUsed + ?, weekIndex = ?, weekUsed = ?, updatedAt = ? WHERE id = ?`,
+    [amount, sub.weekIndex, sub.weekUsed + amount, at, sub.id]);
+}
+
+const covers = (sub, model, kind) => sub.kind === kind && (sub.models.length === 0 || sub.models.includes(model));
 
 /** Start of the current day in Jakarta (UTC+7), as a UTC ISO string. */
 export function jakartaDayStart(now = Date.now()) {
@@ -28,6 +50,9 @@ export function jakartaDayStart(now = Date.now()) {
   const day = 86_400_000;
   return new Date(Math.floor((now + offset) / day) * day - offset).toISOString();
 }
+
+const ENDPOINTS = { text: "/v1/chat/completions", image: "/v1/images/generations", video: "/v1/videos/generations" };
+const wib = (iso) => `${new Date(iso).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} WIB`;
 
 export async function getStoreAllowance(userId) {
   const db = await getAdapter();
@@ -38,10 +63,11 @@ export async function getStoreAllowance(userId) {
 
   return {
     models,
-    check(requested) {
+    check(requested, kind = "text") {
       if (!user?.isActive) return deny(403, "account_disabled", "Akun ini dinonaktifkan. Hubungi admin.");
       const price = models.find((m) => m.model === requested);
       if (!price) return deny(403, "model_not_available", `Model "${requested}" tidak ada di katalog.`);
+      if (price.kind !== kind) return deny(400, "wrong_endpoint", `Model "${requested}" dipakai lewat ${ENDPOINTS[price.kind]}.`);
       if (price.isFree) {
         const used = db.get(
           `SELECT COUNT(*) AS n FROM storeUsage u JOIN storePrices p ON p.model = u.model
@@ -49,9 +75,15 @@ export async function getStoreAllowance(userId) {
         return used < freeDailyRequests ? { ok: true }
           : deny(429, "free_limit", `Jatah gratis ${freeDailyRequests} permintaan hari ini sudah habis.`);
       }
-      if (activeSubs(db, userId).some((s) => covers(s, requested))) return { ok: true };
+      const subs = activeSubs(db, userId).filter((s) => covers(s, requested, kind));
+      if (subs.some((s) => s.available > 0)) return { ok: true };
       // An unpriced model is only usable through a package.
-      if (Number(user.balanceMicro) > 0 && price.inputIdr + price.outputIdr > 0) return { ok: true };
+      if (kind === "text" ? Number(user.balanceMicro) > 0 && price.inputIdr + price.outputIdr > 0
+        : price.unitIdr > 0 && Number(user.balanceMicro) >= price.unitIdr * MICRO) return { ok: true };
+      if (subs.length) {
+        const next = subs.map((s) => s.weekResetsAt).sort()[0];
+        return deny(429, "weekly_limit", `Kuota minggu ini sudah habis. Terisi lagi ${wib(next)}, atau isi saldo untuk lanjut sekarang.`);
+      }
       return deny(402, "insufficient_balance", "Token paket atau saldo tidak cukup. Isi ulang di halaman /beli.");
     },
   };
@@ -76,17 +108,17 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
     // The gate only lets listed models through, so this means the row was deleted
     // mid-request. Charge the dearest listed rate rather than give it away.
     console.error(`[store] no price for "${model}", charging the highest listed price`);
-    price = db.get(`SELECT * FROM storePrices ORDER BY inputIdr + outputIdr DESC LIMIT 1`) || { inputIdr: 0, outputIdr: 0 };
+    price = db.get(`SELECT * FROM storePrices WHERE kind = 'text' ORDER BY inputIdr + outputIdr DESC LIMIT 1`) || { inputIdr: 0, outputIdr: 0 };
   }
 
   let left = total;
   let costMicro = 0;
   if (!price.isFree) {
-    const subs = activeSubs(db, key.ownerId, at).filter((s) => covers(s, model));
+    const subs = activeSubs(db, key.ownerId, at).filter((s) => covers(s, model, "text"));
     for (const s of subs) {
       if (left <= 0) break;
-      const take = Math.min(left, s.tokenQuota - s.tokensUsed);
-      db.run(`UPDATE subscriptions SET tokensUsed = tokensUsed + ?, updatedAt = ? WHERE id = ?`, [take, at, s.id]);
+      const take = Math.min(left, s.available);
+      if (take > 0) spend(db, s, take, at);
       left -= take;
     }
     if (left > 0) {
@@ -103,6 +135,48 @@ export function chargeStoreUsage(db, { apiKey, model, promptTokens, completionTo
     `INSERT INTO storeUsage(userId, keyId, model, promptTokens, completionTokens, packageTokens, costMicro, createdAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
     [key.ownerId, key.id, price.model || model || "unknown", promptTokens, completionTokens, price.isFree ? 0 : total - left, costMicro, at]
   );
+}
+
+/** Pay for one image or video up front. Returns the usage id, or null when nothing covers it. */
+export async function reserveMedia({ userId, keyId, model, kind }) {
+  const db = await getAdapter();
+  return db.transaction(() => {
+    const at = new Date().toISOString();
+    const price = db.get(`SELECT * FROM storePrices WHERE model = ? AND kind = ? AND isActive = 1`, [model, kind]);
+    if (!price) return null;
+    const sub = activeSubs(db, userId, at).find((s) => covers(s, model, kind) && s.available > 0);
+    const costMicro = sub ? 0 : price.unitIdr * MICRO;
+    if (sub) spend(db, sub, 1, at);
+    else if (!costMicro || db.run(`UPDATE users SET balanceMicro = balanceMicro - ? WHERE id = ? AND balanceMicro >= ?`, [costMicro, userId, costMicro]).changes !== 1) return null;
+    db.run(`INSERT INTO storeUsage(userId, keyId, model, units, subId, costMicro, createdAt) VALUES(?, ?, ?, 1, ?, ?, ?)`, [userId, keyId, model, sub?.id || null, costMicro, at]);
+    return Number(db.get(`SELECT last_insert_rowid() AS id`).id);
+  });
+}
+
+/** Undo a reservation. Deleting the row is what makes a second call do nothing. */
+export async function refundMedia(usageId) {
+  const db = await getAdapter();
+  db.transaction(() => {
+    const row = db.get(`SELECT * FROM storeUsage WHERE id = ? AND units > 0`, [usageId]);
+    if (!row || db.run(`DELETE FROM storeUsage WHERE id = ?`, [usageId]).changes !== 1) return;
+    if (row.costMicro) db.run(`UPDATE users SET balanceMicro = balanceMicro + ? WHERE id = ?`, [row.costMicro, row.userId]);
+    if (row.subId) {
+      const sub = db.get(`SELECT startedAt, weekIndex FROM subscriptions WHERE id = ?`, [row.subId]);
+      const sameWeek = sub && Math.floor((Date.parse(row.createdAt) - Date.parse(sub.startedAt)) / WEEK_MS) === sub.weekIndex;
+      db.run(`UPDATE subscriptions SET tokensUsed = MAX(0, tokensUsed - 1), weekUsed = MAX(0, weekUsed - ?) WHERE id = ?`, [sameWeek ? 1 : 0, row.subId]);
+    }
+  });
+}
+
+export async function saveVideoJob({ id, userId, usageId, provider, connectionId }) {
+  const db = await getAdapter();
+  db.run(`INSERT OR IGNORE INTO storeJobs(id, userId, usageId, provider, connectionId, createdAt) VALUES(?, ?, ?, ?, ?, ?)`,
+    [String(id), userId, usageId, provider, connectionId || null, new Date().toISOString()]);
+}
+
+export async function getVideoJob(userId, id) {
+  const db = await getAdapter();
+  return db.get(`SELECT * FROM storeJobs WHERE id = ? AND userId = ?`, [String(id), userId]) || null;
 }
 
 /** The only way a balance changes outside metered usage. Throws on a repeated (kind, refId). */

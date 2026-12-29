@@ -25,6 +25,9 @@ const INT_LIMITS = {
 const TEXT_LIMITS = { storeName: 60, payInstructions: 1000, contact: 200, announcement: 500, signupPackageId: 60 };
 const MAX_QRIS_CHARS = 700_000;
 
+/** This site's own address, for links in emails and payment callbacks. Never taken from the Host header. */
+export const publicUrl = () => (process.env.BASE_URL || "").replace(/\/$/, "");
+
 export class StoreError extends Error {
   constructor(message, status = 400) {
     super(message);
