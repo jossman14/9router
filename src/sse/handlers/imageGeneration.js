@@ -10,7 +10,7 @@ import { providerNotWorkerSafeResponse } from "@/lib/db/providerEligibility.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
-import { storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
+import { isCustomerMistake, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { handleImageGenerationCore } from "open-sse/handlers/imageGenerationCore.js";
 import { getImageAdapter } from "open-sse/handlers/imageProviders/index.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -200,6 +200,8 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
     });
 
     if (result.success) return result.response;
+
+    if (prepaid && isCustomerMistake(result.status)) return result.response;
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 

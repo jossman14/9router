@@ -1,0 +1,75 @@
+/* The store's own look: a prepaid meter. Yellow and ink, one accent, solid surfaces.
+   Scoped to .store so the operator dashboard keeps its palette. */
+.store {
+  --color-primary: #ffcb05;
+  --color-primary-hover: #f2bd00;
+  --color-on-primary: #17181c;
+  --color-brand-500: #17181c;
+  --color-bg: #f4f5f1;
+  --color-surface: #ffffff;
+  --color-surface-2: #edeee8;
+  --color-surface-3: #dcded5;
+  --color-border: #d3d6cb;
+  --color-border-subtle: #e6e8df;
+  --color-text: #17181c;
+  --color-text-main: #17181c;
+  --color-text-muted: #565a51;
+  --color-text-subtle: #666a60;
+  --color-danger: #b42318;
+  --color-success: #0b6b43;
+  --meter: #17181c;
+  --meter-track: #d3d6cb;
+  font-family: var(--font-store), system-ui, sans-serif;
+}
+.dark .store {
+  --color-primary-hover: #ffd940;
+  --color-brand-500: #f3f4ee;
+  --color-bg: #121316;
+  --color-surface: #1a1c20;
+  --color-surface-2: #23262b;
+  --color-surface-3: #33363d;
+  --color-border: #383c43;
+  --color-border-subtle: #282b30;
+  --color-text: #f3f4ee;
+  --color-text-main: #f3f4ee;
+  --color-text-muted: #abafa5;
+  --color-text-subtle: #969a90;
+  --color-danger: #ff8a7a;
+  --color-success: #5fd39b;
+  --meter: #ffcb05;
+  --meter-track: #383c43;
+}
+/* The meter box and code panel are ink in both themes. */
+.store .ink {
+  --color-surface: #1f2126;
+  --color-surface-2: #2a2d33;
+  --color-surface-3: #3a3e45;
+  --color-border: #44484f;
+  --color-border-subtle: #30343a;
+  --color-text-main: #f3f4ee;
+  --color-text-muted: #b7bbb1;
+  --meter: #ffcb05;
+  --meter-track: #3a3e45;
+  background: #17181c;
+  color: #f3f4ee;
+}
+.dark .store .ink { background: #1a1c20; }
+
+.store h1, .store h2, .store .wide { font-stretch: 122%; font-weight: 800; letter-spacing: -0.025em; text-wrap: balance; }
+.store .label { font-stretch: 100%; font-weight: 500; letter-spacing: 0; }
+.store h3 { font-weight: 700; letter-spacing: -0.01em; }
+.store .readout { font-stretch: 112%; font-weight: 750; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.store ::selection { background: #ffcb05; color: #17181c; }
+.store :is(a, button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--color-text-main); outline-offset: 2px; }
+
+/* Segments, like the display of a prepaid electricity meter. */
+.store .meter { background: var(--meter-track); mask-image: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px); }
+.store .meter > span { display: block; height: 100%; background: var(--meter); transition: width .5s cubic-bezier(.2, .8, .2, 1); }
+
+.store summary { cursor: pointer; list-style: none; }
+.store summary::-webkit-details-marker { display: none; }
+.store dialog::backdrop { background: rgb(0 0 0 / .5); }
+.store section[id] { scroll-margin-top: 5rem; }
+@media (prefers-reduced-motion: reduce) {
+  .store * { transition: none !important; animation: none !important; }
+}

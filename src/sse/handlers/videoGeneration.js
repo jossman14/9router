@@ -9,7 +9,7 @@ import { enforceApiKeyRateLimit, enforceApiKeyAccess } from "../services/rateLim
 import { getSettings, getProviderConnectionById } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
-import { finishVideoPoll, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
+import { finishVideoPoll, isCustomerMistake, storeMediaBody, withReservedUnit } from "../services/storeMedia.js";
 import { getVideoJob } from "@/lib/store/billing.js";
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -150,18 +150,20 @@ async function doHandleVideoCreate(request, action) {
     if (clean.error) return clean.error;
     access.videoProvider = provider;
     // No Idempotency-Key and no chosen account: both could reach another customer's job.
-    return withReservedUnit(access, "video", bodyInfo.parsed.model, () => sendVideoCreate(request, action, {
+    return withReservedUnit(access, "video", bodyInfo.parsed.model, () => sendVideoCreate(action, {
       provider, model, bodyInfo: { raw: JSON.stringify(clean.body), parsed: clean.body, contentType: "application/json" }, preferredConnectionId: null, idempotencyKey: null,
+      prepaid: true,
     }));
   }
-  return sendVideoCreate(request, action, {
+  return sendVideoCreate(action, {
     provider, model, bodyInfo,
     preferredConnectionId: request.headers.get("x-connection-id") || null,
-    idempotencyKey: request.headers.get("idempotency-key") || null,
+    idempotencyKey: request.headers.get("idempotency-key") || null, signal: request.signal,
   });
 }
 
-async function sendVideoCreate(request, action, { provider, model, bodyInfo, preferredConnectionId, idempotencyKey }) {
+// A paid job is sent without the client's signal: hanging up must not cancel (and refund) work the provider has started.
+async function sendVideoCreate(action, { provider, model, bodyInfo, preferredConnectionId, idempotencyKey, signal, prepaid }) {
   // Strip the provider prefix (e.g. "xai/grok-imagine-video") before forwarding;
   // otherwise forward the original bytes untouched.
   let forwardBody = bodyInfo.raw;
@@ -178,7 +180,7 @@ async function sendVideoCreate(request, action, { provider, model, bodyInfo, pre
       contentType: bodyInfo.contentType || null,
       idempotencyKey: null,
       credentials: null,
-      signal: request.signal,
+      signal,
       log,
     });
     if (result.success) return result.response;
@@ -213,7 +215,7 @@ async function sendVideoCreate(request, action, { provider, model, bodyInfo, pre
       contentType: bodyInfo.contentType || null,
       idempotencyKey,
       credentials: refreshedCredentials,
-      signal: request.signal,
+      signal,
       log,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
@@ -232,6 +234,8 @@ async function sendVideoCreate(request, action, { provider, model, bodyInfo, pre
       log.info("VIDEO", `${provider.toUpperCase()} | ${action} accepted (connection ${credentials.connectionId})`);
       return withConnectionHeader(result.response, credentials.connectionId);
     }
+
+    if (prepaid && isCustomerMistake(result.status)) return result.response;
 
     // Record the failure (dashboard shows lastError/errorCode → user sees re-auth is needed)
     const { shouldFallback } = await markAccountUnavailable(
@@ -262,7 +266,7 @@ async function doHandleVideoGet(request, requestId) {
 
   // A customer may only poll a job they paid for, on the account that runs it.
   const access = await getKeyAccessContext(request);
-  if (access?.denied) return access.denied;
+  if (access?.store && access.denied) return access.denied;
   const job = access?.store ? await getVideoJob(access.ownerId, requestId) : null;
   if (access?.store && !job) return errorResponse(HTTP_STATUS.NOT_FOUND, "Video tidak ditemukan.");
 
@@ -298,8 +302,8 @@ async function doHandleVideoGet(request, requestId) {
     return withConnectionHeader(result.response, credentials.connectionId);
   }
 
-  // Polling an old job must not let one customer take the account down for everyone.
-  if (!job || CREATE_ROTATION_STATUSES.has(result.status)) {
+  // A customer polling again and again must not lock the account for everyone.
+  if (!job) {
     await markAccountUnavailable(
       credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
     );

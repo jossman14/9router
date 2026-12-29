@@ -52,7 +52,7 @@ export function Support({ me }) {
     return (
       <div className={`${panel} p-5`}>
         <Button variant="ghost" className="mb-3 h-10" onClick={() => { setTicket(null); list.reload(); }}>Kembali ke daftar</Button>
-        <h2 className="mb-4 text-lg font-semibold">{ticket.subject}</h2>
+        <h2 className="mb-4 text-xl">{ticket.subject}</h2>
         <Thread ticket={ticket} onReply={async (body) => setTicket(await api(`store/tickets/${ticket.id}`, { body }))} />
       </div>
     );
@@ -67,7 +67,7 @@ export function Support({ me }) {
         {me.config.contact && <p className="text-sm text-text-muted">Kontak langsung: {me.config.contact}</p>}
       </form>
       <section>
-        <h2 className="text-lg font-semibold">Tiket saya</h2>
+        <h2 className="text-xl">Tiket saya</h2>
         {!list.data ? (list.error ? <LoadError error={list.error} reload={list.reload} /> : <Loading what="tiket" />)
           : !list.data.tickets.length ? <p className="mt-2 text-text-muted">Belum ada tiket.</p> : (
             <ul className={`${panel} mt-3 divide-y divide-border-subtle`}>
@@ -99,7 +99,7 @@ export function Settings({ me, reloadMe }) {
         <Button type="submit" size="lg" loading={profile.busy}>Simpan nama</Button>
       </form>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); secret.run(async () => { await api("store/password", pw); setPw({ currentPassword: "", password: "" }); setMsg("Kata sandi diganti. Perangkat lain sudah dikeluarkan."); }); }}>
-        <h2 className="text-lg font-semibold">Ganti kata sandi</h2>
+        <h2 className="text-xl">Ganti kata sandi</h2>
         <Field label="Kata sandi lama"><input className={field} type="password" required autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} /></Field>
         <Field label="Kata sandi baru" hint="Minimal 8 karakter."><input className={field} type="password" required minLength={8} maxLength={72} autoComplete="new-password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} /></Field>
         <Notice>{secret.error}</Notice>

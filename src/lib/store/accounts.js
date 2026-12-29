@@ -56,7 +56,7 @@ export async function registerUser({ email, password, name, ref }) {
 /** Sync; call inside a transaction. Once per customer. */
 function grantWelcome(db, userId, cfg) {
   const pkg = cfg.signupPackageId && db.get(`SELECT * FROM packages WHERE id = ?`, [cfg.signupPackageId]);
-  if (!pkg || db.get(`SELECT id FROM subscriptions WHERE userId = ? AND packageId = ? AND orderId IS NULL`, [userId, pkg.id])) return;
+  if (!pkg || db.get(`SELECT id FROM subscriptions WHERE userId = ? AND orderId IS NULL`, [userId])) return;
   grantPackage(db, { userId, pkg, qty: 1, orderId: null });
 }
 
@@ -135,12 +135,13 @@ export async function loginUser(email, password) {
   const ok = await bcrypt.compare(String(password || ""), row?.passwordHash || DUMMY_HASH);
   if (!row || !ok) throw new StoreError("Email atau kata sandi salah", 401);
   if (!row.isActive) throw new StoreError("Akun ini dinonaktifkan. Hubungi admin.", 403);
-  return publicUser(row);
+  return { user: publicUser(row), tokenVersion: row.tokenVersion };
 }
 
-export async function createSession(userId) {
+/** `version` is the one the password was checked against, so a reset in between leaves the session dead. */
+export async function createSession(userId, version) {
   const db = await getAdapter();
-  const { tokenVersion } = db.get(`SELECT tokenVersion FROM users WHERE id = ?`, [userId]);
+  const tokenVersion = version ?? db.get(`SELECT tokenVersion FROM users WHERE id = ?`, [userId]).tokenVersion;
   return new SignJWT({ tv: tokenVersion }).setProtectedHeader({ alg: "HS256" }).setSubject(userId)
     .setAudience("store").setIssuedAt().setExpirationTime(`${SESSION_SEC}s`).sign(SECRET);
 }
@@ -159,18 +160,19 @@ export async function readSession(token) {
   return getUser(payload.sub);
 }
 
-/** Sets a new password and signs out every other session. */
+/** Sets a new password and signs out every other session. Returns the new token version. */
 export async function setPassword(userId, password, currentPassword, onlyVersion = null) {
   checkPassword(password);
   const db = await getAdapter();
-  const row = db.get(`SELECT passwordHash FROM users WHERE id = ?`, [userId]);
+  const row = db.get(`SELECT passwordHash, tokenVersion FROM users WHERE id = ?`, [userId]);
   if (!row) throw new StoreError("Pengguna tidak ditemukan", 404);
   if (currentPassword !== undefined && !(await bcrypt.compare(String(currentPassword), row.passwordHash))) {
     throw new StoreError("Kata sandi lama salah", 403);
   }
   const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const res = db.run(`UPDATE users SET passwordHash = ?, tokenVersion = tokenVersion + 1, updatedAt = ? WHERE id = ? AND tokenVersion = COALESCE(?, tokenVersion)`, [hash, nowIso(), userId, onlyVersion]);
-  if (!res.changes) throw new StoreError("Tautan sudah tidak berlaku. Minta tautan baru.", 410);
+  const res = db.run(`UPDATE users SET passwordHash = ?, tokenVersion = tokenVersion + 1, updatedAt = ? WHERE id = ? AND tokenVersion = ?`, [hash, nowIso(), userId, onlyVersion ?? row.tokenVersion]);
+  if (!res.changes) throw new StoreError("Kata sandi baru saja diubah di tempat lain. Coba lagi.", 409);
+  return (onlyVersion ?? row.tokenVersion) + 1;
 }
 
 export async function setName(userId, name) {

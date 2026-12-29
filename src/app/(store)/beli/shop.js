@@ -3,151 +3,264 @@
 import { useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { api, field, Notice, panel, rp, StoreHeader, tok, useAction } from "../ui";
+import { textSamples } from "../samples";
+import { amount as amountOf, api, Copy, field, Icon, KIND, Meter, Notice, panel, rp, StoreHeader, tok, useAction } from "../ui";
 
 const TOPUPS = [10000, 25000, 50000, 100000, 250000, 500000];
-const goLogin = () => window.location.assign("/daftar?next=/beli");
-const goOrders = () => window.location.assign("/akun/pesanan");
+const LINKS = [["#paket", "Paket"], ["#katalog", "Harga model"], ["#pakai", "Cara pakai"], ["#tanya", "Tanya jawab"]];
+const wrap = "mx-auto max-w-7xl px-4 sm:px-6";
 
-export default function Shop({ packages, prices, loggedIn, config }) {
+export default function Shop({ packages, prices, loggedIn, config, origin }) {
   const { busy, error, run } = useAction();
   const [pending, setPending] = useState(null);
+  const closed = !config.open || !config.canPay;
   const order = (key, body) => {
-    if (!loggedIn) return goLogin();
+    if (!loggedIn) return window.location.assign("/daftar?next=/beli");
     setPending(key);
-    return run(async () => { await api("store/orders", body); goOrders(); });
+    return run(async () => { await api("store/orders", body); window.location.assign("/akun/pesanan"); });
   };
 
   return (
     <>
-      <StoreHeader name={config.storeName} user={loggedIn} />
-      <main className="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
-        {config.announcement && <div className="pt-6"><Notice tone="info">{config.announcement}</Notice></div>}
-        <section className="grid gap-8 py-12 lg:grid-cols-[1.1fr_1fr] lg:items-end lg:py-16">
-          <div>
-            <h1 className="max-w-xl text-4xl font-bold leading-tight tracking-tight sm:text-5xl">Beli token, pakai banyak model AI.</h1>
-            <p className="mt-4 max-w-lg text-lg leading-relaxed text-text-muted">
-              Satu kunci API untuk semua model di katalog. Cocok dengan aplikasi yang mendukung format OpenAI atau Anthropic.
-            </p>
+      <StoreHeader name={config.storeName} user={loggedIn} links={LINKS} />
+      <main>
+        <section className="bg-primary text-on-primary">
+          <div className={`${wrap} grid gap-10 py-12 lg:grid-cols-[1.15fr_1fr] lg:items-center lg:py-20`}>
+            <div>
+              <h1 className="text-[clamp(2.75rem,8vw,5.5rem)] leading-[.95]">Token AI, prabayar.</h1>
+              <p className="mt-6 max-w-xl text-lg leading-relaxed sm:text-xl">
+                Seperti token listrik: isi dulu, pakai lewat satu kunci API, berhenti saat habis. Tidak ada tagihan di akhir bulan.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <a href="#paket" className="flex h-12 items-center rounded-lg bg-on-primary px-6 font-semibold text-primary hover:opacity-90">Lihat paket</a>
+                <a href="#pakai" className="flex h-12 items-center rounded-lg px-4 font-semibold underline underline-offset-4">Cara pakainya</a>
+              </div>
+            </div>
+            <TopupMeter min={config.minTopupIdr} prices={prices} autoPay={config.autoPay} busy={busy && pending === "topup"} disabled={busy || closed}
+              onBuy={(amountIdr) => order("topup", { kind: "topup", amountIdr })} />
           </div>
-          <Topup min={config.minTopupIdr} busy={busy && pending === "topup"} disabled={busy || !config.open} onBuy={(amountIdr) => order("topup", { kind: "topup", amountIdr })} />
-        </section>
-        <Notice>{error}</Notice>
-        {!config.open && <Notice tone="info">Pembelian sedang ditutup.</Notice>}
-
-        <section id="paket" className="pt-6">
-          <h2 className="text-2xl font-bold tracking-tight">Paket token</h2>
-          <p className="mt-1 text-text-muted">Bayar sekali, tidak diperpanjang otomatis. Input dan output dihitung sama.</p>
-          {packages.length === 0 && <p className="mt-6 text-text-muted">Belum ada paket yang dijual. Isi saldo tetap bisa.</p>}
-          <ul className="mt-6 flex flex-col gap-3">
-            {packages.map((p) => (
-              <PackageRow key={p.id} pkg={p} busy={busy && pending === p.id} disabled={busy || !config.open}
-                onBuy={(qty) => order(p.id, { kind: "package", packageId: p.id, qty })} />
-            ))}
-          </ul>
         </section>
 
-        <Catalog prices={prices} freeDaily={config.freeDailyRequests} />
+        <div className={`${wrap} flex flex-col gap-3 empty:hidden [&>*]:mt-6`}>
+          {config.announcement && <Notice tone="info">{config.announcement}</Notice>}
+          {error && <Notice>{error}</Notice>}
+          {closed && <Notice tone="info">{config.open ? "Pembayaran sedang disiapkan. Pembelian dibuka sebentar lagi." : "Pembelian sedang ditutup."}</Notice>}
+        </div>
 
-        <section className="mt-16 grid gap-x-12 gap-y-8 md:grid-cols-2">
-          {[
-            ["Apa bedanya paket dan saldo?", "Paket memberi jumlah token tetap dengan masa aktif. Saldo dipotong sesuai harga tiap model dan tidak kedaluwarsa. Kalau punya keduanya, token paket dipakai dulu."],
-            ["Kapan pesanan aktif?", "Setelah pembayaranmu diperiksa penjual. Statusnya terlihat di halaman pesanan."],
-            ["Bagaimana cara memakainya?", "Buat kunci API di halaman akun, lalu ganti alamat server dan kunci di aplikasimu. Contoh siap salin ada di halaman panduan."],
-            ["Kalau token habis di tengah jalan?", "Permintaan berikutnya ditolak dengan pesan yang jelas. Tidak ada tagihan otomatis."],
-          ].map(([q, a]) => (
-            <div key={q}><h3 className="font-semibold">{q}</h3><p className="mt-1.5 leading-relaxed text-text-muted">{a}</p></div>
-          ))}
-        </section>
+        <Packages packages={packages} busyId={busy ? pending : null} disabled={busy || closed} onBuy={(p, qty) => order(p.id, { kind: "package", packageId: p.id, qty })} />
+        <Catalog prices={prices} freeDaily={config.freeDailyRequests} className={`${wrap} py-14`} />
+        <HowTo origin={origin} model={prices.find((p) => p.kind === "text")?.model || "NAMA_MODEL"} />
+        <Questions autoPay={config.autoPay} />
       </main>
       <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-6xl flex-wrap gap-x-6 gap-y-2 px-4 py-6 text-sm text-text-muted sm:px-6">
-          <span>{config.storeName}</span>
-          <Link className="underline" href="/ketentuan">Ketentuan dan privasi</Link>
+        <div className={`${wrap} flex flex-wrap items-center gap-x-6 gap-y-1 py-8 text-sm text-text-muted`}>
+          <span className="wide mr-auto text-base text-text-main">{config.storeName}</span>
           {config.contact && <span>Kontak: {config.contact}</span>}
+          <Link className="flex h-11 items-center underline underline-offset-4" href="/ketentuan">Ketentuan dan privasi</Link>
         </div>
       </footer>
     </>
   );
 }
 
-export function Topup({ min, busy, disabled, onBuy }) {
-  const [amount, setAmount] = useState(String(Math.max(min, 50000)));
+/** Pick an amount and see what it buys at today's prices. */
+function TopupMeter({ min, prices, autoPay, busy, disabled, onBuy }) {
+  const [value, setValue] = useState(String(Math.max(min, 50000)));
+  const amount = Number(value) || 0;
+  const models = prices.filter((p) => p.kind === "text" && !p.isFree && p.inputIdr + p.outputIdr > 0).slice(0, 3);
   return (
-    <form className={`${panel} p-5`} onSubmit={(e) => { e.preventDefault(); onBuy(Number(amount)); }}>
-      <h2 className="font-semibold">Isi saldo, bayar sesuai pemakaian</h2>
-      <div className="mt-4 grid grid-cols-3 gap-2">
+    <form className="ink rounded-2xl p-5 sm:p-7" onSubmit={(e) => { e.preventDefault(); onBuy(amount); }}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="text-lg">Isi saldo</h2>
+        <p className="text-sm text-text-muted">Tidak kedaluwarsa</p>
+      </div>
+      <p className="readout mt-4 text-[clamp(2.5rem,7vw,3.75rem)] leading-none text-primary" aria-live="polite">{rp(amount)}</p>
+      <Meter left={amount} total={TOPUPS.at(-1)} label={`Isi saldo ${rp(amount)}`} className="mt-5" />
+      <div className="mt-5 grid grid-cols-3 gap-2">
         {TOPUPS.filter((n) => n >= min).map((n) => (
-          <button key={n} type="button" aria-pressed={Number(amount) === n} onClick={() => setAmount(String(n))}
-            className="h-11 rounded-lg border border-border text-sm font-medium tabular-nums hover:bg-surface-2 aria-pressed:border-primary aria-pressed:bg-surface-2 aria-pressed:font-bold">
+          <button key={n} type="button" aria-pressed={amount === n} onClick={() => setValue(String(n))}
+            className="h-11 rounded-lg border border-border text-sm font-medium tabular-nums hover:bg-surface-2 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:font-bold aria-pressed:text-on-primary">
             {rp(n)}
           </button>
         ))}
       </div>
-      <div className="mt-3 flex gap-2">
-        <input aria-label="Nominal lain dalam rupiah" className={field} type="number" inputMode="numeric" min={min} step="1000" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+      {models.length > 0 ? (
+        <dl className="mt-5 border-t border-border pt-4 text-sm">
+          {models.map((m) => (
+            <div key={m.model} className="flex justify-between gap-4 py-1"><dt className="truncate text-text-muted">{m.label || m.model}</dt><dd className="shrink-0 font-semibold tabular-nums">±{tok((amount * 4e6) / (3 * m.inputIdr + m.outputIdr))} token</dd></div>
+          ))}
+          <p className="mt-2 text-xs text-text-muted">Perkiraan untuk 3 token input per 1 token output.</p>
+        </dl>
+      ) : <p className="mt-5 border-t border-border pt-4 text-sm text-text-muted">Saldo dipotong sesuai harga model yang kamu pakai.</p>}
+      <div className="mt-5 flex gap-2">
+        <input aria-label="Nominal lain dalam rupiah" className={field} type="number" inputMode="numeric" min={min} step="1000" required value={value} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" size="lg" loading={busy} disabled={disabled}>Isi saldo</Button>
       </div>
+      {autoPay && <p className="mt-3 text-sm text-text-muted">Bayar dengan QRIS. Saldo masuk otomatis.</p>}
     </form>
   );
 }
 
-function PackageRow({ pkg, busy, disabled, onBuy }) {
-  const [qty, setQty] = useState(1);
+function Packages({ packages, busyId, disabled, onBuy }) {
+  const kinds = Object.keys(KIND).filter((k) => packages.some((p) => p.kind === k));
+  const [chosen, setKind] = useState(null);
+  const kind = chosen || kinds[0];
   return (
-    <li className={`${panel} grid items-center gap-4 p-5 md:grid-cols-[1.4fr_1fr_auto]`}>
-      <div>
-        <h3 className="text-lg font-semibold">{pkg.name}</h3>
-        <p className="text-sm text-text-muted">{pkg.description}</p>
-        <p className="mt-1 text-sm text-text-muted">{pkg.allowedModels.length ? `Untuk ${pkg.allowedModels.join(", ")}` : "Untuk semua model di katalog"}</p>
+    <section id="paket" className={`${wrap} pt-16`}>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-3xl sm:text-4xl">Paket lebih hemat dari saldo</h2>
+          <p className="mt-2 text-text-muted">Bayar sekali, tidak diperpanjang otomatis.</p>
+        </div>
+        {kinds.length > 1 && <Segments label="Jenis paket" options={kinds.map((k) => [k, KIND[k]])} value={kind} onChange={setKind} />}
       </div>
-      <div className="tabular-nums">
-        <p className="text-xl font-bold">{tok(pkg.tokenQuota * qty)} token</p>
-        <p className="text-sm text-text-muted">Aktif {pkg.durationDays} hari</p>
+      {!packages.length && <p className="mt-6 text-text-muted">Belum ada paket yang dijual. Isi saldo tetap bisa.</p>}
+      <ul className="mt-8 grid gap-4 lg:grid-cols-2">
+        {packages.filter((p) => p.kind === kind).map((p) => <Voucher key={p.id} pkg={p} busy={busyId === p.id} disabled={disabled} onBuy={(qty) => onBuy(p, qty)} />)}
+      </ul>
+    </section>
+  );
+}
+
+export function Segments({ label, options, value, onChange }) {
+  return (
+    <div role="group" aria-label={label} className="flex rounded-lg border border-border bg-surface p-1">
+      {options.map(([id, text]) => (
+        <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
+          className="h-10 rounded-md px-4 text-sm font-medium text-text-muted hover:text-text-main aria-pressed:bg-text-main aria-pressed:text-bg">{text}</button>
+      ))}
+    </div>
+  );
+}
+
+/** What one unit costs inside a package, so sizes can be compared. */
+const unitPrice = (p) => p.kind === "text" ? `${rp((p.priceIdr / p.tokenQuota) * 1e6)} per juta token` : `${rp(p.priceIdr / p.tokenQuota)} per ${p.kind === "image" ? "gambar" : "video"}`;
+
+function Voucher({ pkg, busy, disabled, onBuy }) {
+  const [qty, setQty] = useState(1);
+  const step = "grid size-11 place-items-center rounded-lg border border-border hover:bg-surface-2 disabled:opacity-40";
+  return (
+    <li className={`${panel} flex flex-col rounded-2xl`}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-5 sm:p-7">
+        <div>
+          <h3 className="text-base font-semibold text-text-muted">{pkg.name}</h3>
+          <p className="readout mt-1 text-4xl leading-tight sm:text-5xl">{amountOf(pkg.kind, pkg.tokenQuota * qty)}</p>
+        </div>
+        <p className="rounded-md bg-surface-2 px-2.5 py-1 text-sm font-medium tabular-nums">{unitPrice(pkg)}</p>
+        <ul className="flex w-full flex-col gap-1 text-sm text-text-muted">
+          {pkg.description && <li>{pkg.description}</li>}
+          <li>Aktif {pkg.durationDays} hari sejak dibayar{pkg.weeklyQuota > 0 && `, paling banyak ${amountOf(pkg.kind, pkg.weeklyQuota * qty)} per minggu`}</li>
+          <li className="break-words">{pkg.allowedModels.length ? `Untuk ${pkg.allowedModels.join(", ")}` : `Untuk semua model ${KIND[pkg.kind].toLowerCase()} di katalog`}</li>
+        </ul>
       </div>
-      <form className="flex flex-wrap items-center gap-2 md:justify-end" onSubmit={(e) => { e.preventDefault(); onBuy(qty); }}>
-        <label className="sr-only" htmlFor={`qty-${pkg.id}`}>Jumlah paket {pkg.name}</label>
-        <select id={`qty-${pkg.id}`} className="h-11 rounded-lg border border-border bg-surface px-2 text-sm" value={qty} onChange={(e) => setQty(Number(e.target.value))}>
-          {[1, 2, 3, 5, 10, 20].map((n) => <option key={n} value={n}>{n}×</option>)}
-        </select>
-        <Button type="submit" size="lg" loading={busy} disabled={disabled} className="tabular-nums">Beli {rp(pkg.priceIdr * qty)}</Button>
+      <form className="mt-auto flex flex-wrap items-center gap-3 border-t border-dashed border-border p-5 sm:px-7" onSubmit={(e) => { e.preventDefault(); onBuy(qty); }}>
+        <div role="group" aria-label={`Jumlah paket ${pkg.name}`} className="flex items-center gap-1">
+          <button type="button" className={step} aria-label="Kurangi" disabled={qty <= 1} onClick={() => setQty(qty - 1)}><Icon name="remove" /></button>
+          <output className="w-9 text-center font-semibold tabular-nums">{qty}</output>
+          <button type="button" className={step} aria-label="Tambah" disabled={qty >= 20} onClick={() => setQty(qty + 1)}><Icon name="add" /></button>
+        </div>
+        <Button type="submit" size="lg" loading={busy} disabled={disabled} className="ml-auto tabular-nums">Beli {rp(pkg.priceIdr * qty)}</Button>
       </form>
     </li>
   );
 }
 
-export function Catalog({ prices, freeDaily }) {
+function priceCells(p, freeDaily) {
+  if (p.isFree) return [`Gratis, ${freeDaily} permintaan sehari`];
+  if (p.kind !== "text") return [p.unitIdr ? `${rp(p.unitIdr)} per ${p.kind === "image" ? "gambar" : `video, maks. ${p.maxSeconds} detik`}` : "Hanya lewat paket"];
+  return p.inputIdr + p.outputIdr === 0 ? ["Hanya lewat paket"] : [rp(p.inputIdr), rp(p.outputIdr)];
+}
+
+export function Catalog({ prices, freeDaily, className, heading = true }) {
   const [q, setQ] = useState("");
-  const shown = prices.filter((p) => `${p.model} ${p.label || ""}`.toLowerCase().includes(q.toLowerCase()));
+  const shown = prices.filter((p) => `${p.model} ${p.label || ""} ${KIND[p.kind]}`.toLowerCase().includes(q.toLowerCase()));
   return (
-    <section id="katalog" className="mt-16">
+    <section id="katalog" className={className}>
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Katalog dan harga saldo</h2>
-          <p className="mt-1 text-text-muted">Harga per 1 juta token.</p>
-        </div>
-        {prices.length > 8 && <input aria-label="Cari model" placeholder="Cari model" className={`${field} sm:max-w-64`} value={q} onChange={(e) => setQ(e.target.value)} />}
+        {heading ? <div><h2 className="text-3xl sm:text-4xl">Harga model</h2><p className="mt-2 text-text-muted">Dipotong dari saldo. Model teks dihitung per 1 juta token.</p></div>
+          : <p className="text-text-muted">Harga saldo. Model teks dihitung per 1 juta token.</p>}
+        {prices.length > 8 && <input aria-label="Cari model" type="search" placeholder="Cari model" className={`${field} sm:max-w-64`} value={q} onChange={(e) => setQ(e.target.value)} />}
       </div>
-      {prices.length === 0 ? <p className="mt-6 text-text-muted">Katalog belum diisi penjual.</p> : (
-        <div className={`${panel} mt-5 overflow-x-auto`}>
+      {prices.length === 0 ? <p className={`${panel} mt-6 p-6 text-text-muted`}>Daftar model sedang disiapkan penjual.</p> : (
+        <div className={`${panel} mt-6 overflow-x-auto`}>
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border text-text-muted">
-              <tr><th className="px-4 py-3 font-medium">Model</th><th className="px-4 py-3 text-right font-medium">Input</th><th className="px-4 py-3 text-right font-medium">Output</th></tr>
+              <tr><th className="px-4 py-3 font-medium sm:px-6">Model</th><th className="px-4 py-3 text-right font-medium">Input</th><th className="px-4 py-3 text-right font-medium sm:px-6">Output</th></tr>
             </thead>
             <tbody>
-              {shown.map((p) => (
-                <tr key={p.model} className="border-b border-border-subtle last:border-0">
-                  <td className="px-4 py-3"><span className="font-mono">{p.model}</span>{p.label && <span className="block text-text-muted">{p.label}</span>}</td>
-                  {p.isFree ? <td colSpan={2} className="px-4 py-3 text-right">Gratis, {freeDaily} permintaan sehari</td>
-                    : p.inputIdr + p.outputIdr === 0 ? <td colSpan={2} className="px-4 py-3 text-right">Hanya lewat paket</td>
-                    : <><td className="px-4 py-3 text-right tabular-nums">{rp(p.inputIdr)}</td><td className="px-4 py-3 text-right tabular-nums">{rp(p.outputIdr)}</td></>}
-                </tr>
-              ))}
+              {shown.map((p) => {
+                const cells = priceCells(p, freeDaily);
+                return (
+                  <tr key={p.model} className="border-b border-border-subtle last:border-0 hover:bg-surface-2">
+                    <td className="px-4 py-3.5 sm:px-6"><span className="font-semibold">{p.label || p.model}</span>{p.label && <span className="block font-mono text-xs text-text-muted">{p.model}</span>}</td>
+                    {cells.map((c, i) => <td key={i} colSpan={cells.length === 1 ? 2 : 1} className="px-4 py-3.5 text-right tabular-nums last:sm:px-6">{c}</td>)}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-          {shown.length === 0 && <p className="px-4 py-6 text-text-muted">Tidak ada model yang cocok dengan “{q}”.</p>}
+          {shown.length === 0 && <p className="px-6 py-6 text-text-muted">Tidak ada model yang cocok dengan “{q}”.</p>}
         </div>
       )}
+    </section>
+  );
+}
+
+function HowTo({ origin, model }) {
+  const samples = textSamples(origin, model);
+  const [tab, setTab] = useState(samples[0][0]);
+  const code = samples.find(([t]) => t === tab)[1];
+  return (
+    <section id="pakai" className="ink">
+      <div className={`${wrap} grid gap-10 py-16 lg:grid-cols-[1fr_1.3fr] lg:items-center`}>
+        <div>
+          <h2 className="text-3xl sm:text-4xl">Ganti alamat dan kunci. Kode lain tetap sama.</h2>
+          <p className="mt-4 max-w-md leading-relaxed text-text-muted">Alamatnya mengikuti format OpenAI dan Anthropic, jadi aplikasi dan pustaka yang kamu pakai sekarang umumnya cukup diubah pengaturannya. Kunci dibuat di halaman akun setelah token terisi.</p>
+        </div>
+        <div className="min-w-0 rounded-2xl border border-border bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-2">
+            <div role="group" aria-label="Contoh kode" className="flex">{samples.map(([t]) => (
+              <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className="h-10 rounded-lg px-3 text-sm text-text-muted hover:text-text-main aria-pressed:bg-surface-3 aria-pressed:font-semibold aria-pressed:text-text-main">{t}</button>
+            ))}</div>
+            <Copy text={code} />
+          </div>
+          <pre className="min-h-64 overflow-x-auto p-5 font-mono text-[13px] leading-relaxed"><code>{code}</code></pre>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Questions({ autoPay }) {
+  const items = [
+    ["Apa bedanya paket dan saldo?", "Paket memberi jumlah tetap dengan masa aktif. Saldo dipotong sesuai harga tiap model dan tidak kedaluwarsa."],
+    ["Kapan pesanan aktif?", autoPay ? "Biasanya kurang dari satu menit setelah QRIS dibayar. Halaman pesanan berubah sendiri, tidak perlu mengirim bukti." : "Setelah penjual memeriksa pembayaranmu. Statusnya terlihat di halaman pesanan."],
+    ["Bagaimana token dihitung?", "Input dan output dijumlahkan. Angkanya dari penyedia model, dan setiap permintaan tercatat di halaman pemakaian."],
+    ["Apa itu kuota mingguan?", "Sebagian paket membatasi pemakaian per 7 hari sejak aktif. Kalau jatah minggu ini habis, kamu bisa menunggu minggu berikutnya atau memakai saldo."],
+    ["Kalau habis di tengah jalan?", "Permintaan berikutnya ditolak dengan pesan yang jelas. Tidak ada tagihan otomatis."],
+  ];
+  const order = [["Token paket", "Yang paling cepat berakhir dipakai dulu", 0.7], ["Saldo", "Dipotong setelah paket habis", 0.4], ["Berhenti", "Tidak ada tagihan", 0]];
+  return (
+    <section id="tanya" className={`${wrap} grid gap-12 py-16 lg:grid-cols-[1fr_1.3fr]`}>
+      <div>
+        <h2 className="text-3xl sm:text-4xl">Yang dipotong lebih dulu</h2>
+        <ol className="mt-6 flex flex-col gap-5">
+          {order.map(([title, text, left]) => (
+            <li key={title}><p className="font-semibold">{title}</p><p className="text-sm text-text-muted">{text}</p><Meter left={left} total={1} label={`Contoh: ${title}`} className="mt-2 max-w-sm" /></li>
+          ))}
+        </ol>
+      </div>
+      <div>
+        <h2 className="text-3xl sm:text-4xl">Tanya jawab</h2>
+        <div className="mt-4 divide-y divide-border border-y border-border">
+          {items.map(([q, a], i) => (
+            <details key={q} className="group" open={i === 0}>
+              <summary className="flex min-h-14 items-center justify-between gap-4 py-3 font-semibold">{q}<Icon name="add" className="group-open:rotate-45" /></summary>
+              <p className="max-w-prose pb-5 leading-relaxed text-text-muted">{a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }

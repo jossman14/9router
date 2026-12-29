@@ -60,9 +60,12 @@ export const tok = (n) => {
   }
   return v.toLocaleString("id-ID");
 };
+export const KIND = { text: "Teks", image: "Gambar", video: "Video" };
+/** An amount of what a package counts: tokens, images or videos. */
+export const amount = (kind, n) => kind === "image" ? `${tok(n)} gambar` : kind === "video" ? `${tok(n)} video` : `${tok(n)} token`;
 export const when = (iso) => iso ? new Date(iso).toLocaleString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
 
-export const field = "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-text-main placeholder:text-text-subtle focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary sm:text-sm";
+export const field = "h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-text-main placeholder:text-text-subtle focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-text-main sm:text-sm";
 export const panel = "rounded-xl border border-border bg-surface";
 
 export function Field({ label, hint, children }) {
@@ -109,12 +112,37 @@ export function Copy({ text, label = "Salin", className }) {
   );
 }
 
-export function StoreHeader({ name, user }) {
+export function Icon({ name, className }) {
+  return <span aria-hidden="true" className={cn("material-symbols-outlined text-[20px]", className)}>{name}</span>;
+}
+
+/** How much is left of something that runs out. */
+export function Meter({ left, total, label, className, thin }) {
+  const pct = total > 0 ? Math.min(100, Math.max(0, (left / total) * 100)) : 0;
   return (
-    <header className="border-b border-border bg-surface">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4 sm:px-6">
-        <Link href="/beli" className="mr-auto text-lg font-bold tracking-tight">{name}</Link>
-        <ThemeToggle />
+    <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} className={cn("meter", thin ? "h-2.5" : "h-4", className)}>
+      <span style={{ width: `${left > 0 ? Math.max(pct, 1.5) : 0}%` }} />
+    </div>
+  );
+}
+
+export function Logo({ name, href = "/beli" }) {
+  return (
+    <Link href={href} className="wide flex h-11 items-center gap-2.5 text-lg">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="#ffcb05" /><path d="M7 8v10M11 8v10M15 8v10" stroke="#17181c" strokeWidth="2.6" /><path d="M19 8v10" stroke="#17181c" strokeWidth="2.6" opacity=".25" /></svg>
+      {name}
+    </Link>
+  );
+}
+
+export function StoreHeader({ name, user, links }) {
+  return (
+    <header className="sticky top-0 z-30 border-b border-border bg-bg">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-1 px-4 sm:px-6">
+        <div className="mr-auto flex items-center gap-6"><Logo name={name} />
+          {links && <nav aria-label="Halaman ini" className="hidden md:flex">{links.map(([href, label]) => <a key={href} href={href} className="flex h-11 items-center rounded-lg px-3 text-sm text-text-muted hover:text-text-main">{label}</a>)}</nav>}
+        </div>
+        <ThemeToggle className="size-11" />
         {user ? (
           <Link href="/akun" className="flex h-11 items-center rounded-lg px-3 text-sm font-semibold hover:bg-surface-2">Akun saya</Link>
         ) : (

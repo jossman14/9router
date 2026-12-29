@@ -9,6 +9,11 @@ const FIELDS = {
   video: ["model", "prompt", "duration", "aspect_ratio"],
 };
 
+const VALUE = /^[\w:.-]{1,20}$/; // "1024x1024", "16:9", "b64_json"
+
+/** The provider rejected the input, not the account. Locking the account for it would let one customer stop everyone. */
+export const isCustomerMistake = (status) => [400, 413, 422].includes(status);
+
 const pick = (body, kind) => Object.fromEntries(FIELDS[kind].filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
 
 /** The request to send on, or `{ error }`. Call after the key gate has accepted `body.model`. */
@@ -16,6 +21,8 @@ export function storeMediaBody(ctx, kind, body) {
   if (typeof body?.prompt !== "string" || !body.prompt.trim()) return { error: errorResponse(400, "Isi prompt.") };
   if (body.n !== undefined && Number(body.n) !== 1) return { error: errorResponse(400, "Satu permintaan menghasilkan satu gambar. Hapus n, atau isi 1.") };
   const out = pick(body, kind);
+  const bad = FIELDS[kind].slice(2).find((k) => out[k] !== undefined && !VALUE.test(String(out[k])));
+  if (bad) return { error: errorResponse(400, `Nilai ${bad} tidak dikenal.`) };
   if (kind === "video") {
     const { maxSeconds } = ctx.store.find((m) => m.model === body.model);
     const seconds = Number(body.duration ?? body.seconds ?? maxSeconds);
@@ -32,7 +39,9 @@ export async function withReservedUnit(ctx, kind, model, send) {
   let delivered = false;
   try {
     const response = await send();
-    const result = kind === "video" && response.ok ? await registerVideo(ctx, usageId, response) : response;
+    const result = !response.ok ? response
+      : kind === "video" ? await registerVideo(ctx, usageId, response)
+        : await hasImage(response) ? response : errorResponse(502, "Penyedia tidak menghasilkan gambar. Kamu tidak dipotong.");
     delivered = result.ok;
     return result;
   } finally {
@@ -40,9 +49,15 @@ export async function withReservedUnit(ctx, kind, model, send) {
   }
 }
 
+async function hasImage(response) {
+  if (/^image\//.test(response.headers.get("content-type") || "")) return true;
+  const json = await response.clone().json().catch(() => null);
+  return !!json?.data?.some?.((d) => d?.url || d?.b64_json);
+}
+
 const statusOf = (json) => String(json?.status || "").toLowerCase();
 const DONE = new Set(["completed", "succeeded", "done"]);
-const FAILED = new Set(["failed", "error", "cancelled", "canceled"]);
+const FAILED = new Set(["failed", "error", "cancelled", "canceled", "expired"]);
 
 async function registerVideo(ctx, usageId, response) {
   const json = await response.clone().json().catch(() => null);

@@ -190,7 +190,7 @@ describe("accounts", () => {
     await accounts.setPassword(user.id, "baru-12345", "rahasia-123");
     expect(await accounts.readSession(token)).toBeNull();
     await expect(accounts.loginUser(user.email, "rahasia-123")).rejects.toThrow();
-    expect((await accounts.loginUser(user.email.toUpperCase(), "baru-12345")).id).toBe(user.id);
+    expect((await accounts.loginUser(user.email.toUpperCase(), "baru-12345")).user.id).toBe(user.id);
   });
 
   it("scopes keys to their owner", async () => {
@@ -373,6 +373,13 @@ describe("email links", () => {
     await expect(accounts.resetPassword(t, "sandi-baru-3")).rejects.toMatchObject({ status: 410 });
   });
 
+  it("kills a session created from a password checked before a reset", async () => {
+    const { tokenVersion } = await accounts.loginUser(user.email, "rahasia-123");
+    await accounts.sendReset(user.email);
+    await accounts.resetPassword(token(), "sandi-baru-1");
+    expect(await accounts.readSession(await accounts.createSession(user.id, tokenVersion))).toBeNull();
+  });
+
   it("refuses an address that would add recipients", async () => {
     for (const email of ["a,b@example.com", "a<b@example.com>", "a@example.com,b@example.com"]) {
       await expect(accounts.registerUser({ email, password: "rahasia-123" })).rejects.toMatchObject({ status: 400 });
@@ -404,7 +411,7 @@ describe("weekly quota", () => {
 
 describe("images and videos", () => {
   let media, ctx;
-  const ok = (body = { data: [] }, headers) => async () => new Response(JSON.stringify(body), { headers });
+  const ok = (body = { data: [{ url: "u" }] }, headers) => async () => new Response(JSON.stringify(body), { headers });
   const access = async (pathname, model) => {
     ctx = await keyAccess.getKeyAccessContext(req(pathname, bearer(key)));
     const res = await keyAccess.enforceKeyAccess(ctx, model);
@@ -444,6 +451,13 @@ describe("images and videos", () => {
     expect(db.get(`SELECT COUNT(*) AS n FROM storeUsage`).n).toBe(1);
   });
 
+  it("does not charge for an answer without an image", async () => {
+    await reports.adjustBalance(user.id, 500);
+    await access("/v1/images/generations", "gambar");
+    expect((await media.withReservedUnit(ctx, "image", "gambar", ok({ data: [] }))).status).toBe(502);
+    expect(await balance()).toBe(500 * M);
+  });
+
   it("uses package units first and returns them", async () => {
     const id = await reports.savePackage({ name: "Gambar", kind: "image", priceIdr: 1, tokenQuota: 2, weeklyQuota: 1, durationDays: 30 });
     await reports.adjustBalance(user.id, 1);
@@ -461,6 +475,7 @@ describe("images and videos", () => {
     expect(body({ duration: 6 }).error.status).toBe(400);
     expect(body({ duration: "5e0x" }).error.status).toBe(400);
     expect(body({ n: 2 }).error.status).toBe(400);
+    expect(body({ aspect_ratio: "quota exceeded" }).error.status).toBe(400);
     expect(body({ resolution: "4k", image_url: "http://10.0.0.1/" }).body).toEqual({ model: "film", prompt: "p", duration: 5 });
   });
 

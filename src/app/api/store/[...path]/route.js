@@ -37,8 +37,8 @@ function limitPerHour(bucket, max) {
 const clientIp = (request) =>
   (process.env.STORE_TRUST_CF_IP === "true" && request.headers.get("cf-connecting-ip")) || getClientIp(request);
 
-async function signIn(request, user) {
-  (await cookies()).set(accounts.STORE_COOKIE, await accounts.createSession(user.id), {
+async function signIn(request, user, version) {
+  (await cookies()).set(accounts.STORE_COOKIE, await accounts.createSession(user.id, version), {
     httpOnly: true, secure: shouldUseSecureCookie(request), sameSite: "lax", path: "/", maxAge: accounts.SESSION_MAX_AGE,
   });
   return { user };
@@ -58,8 +58,10 @@ const publicRoutes = {
   "POST register": async ({ request, body }) => {
     limitPerHour(`signup:${clientIp(request)}`, SIGNUPS_PER_HOUR);
     const user = await accounts.registerUser(body);
-    limitPerHour(`mail:${user.email}`, MAILS_PER_ADDRESS_HOUR);
-    accounts.sendVerification(user); // not awaited: signing up must not wait for the mail server
+    try {
+      limitPerHour(`mail:${user.email}`, MAILS_PER_ADDRESS_HOUR);
+      accounts.sendVerification(user); // not awaited: signing up must not wait for the mail server
+    } catch { /* over the mail limit; the account page can send it later */ }
     return signIn(request, user);
   },
   "POST login": async ({ request, body }) => {
@@ -71,9 +73,9 @@ const publicRoutes = {
     limitPerHour(`login:${ip}`, LOGINS_PER_IP_HOUR);
     limitPerHour(`login:${email}`, LOGINS_PER_EMAIL_HOUR);
     recordFail(bucket); // before the slow hash, so parallel guesses all count
-    const user = await accounts.loginUser(email, body.password);
+    const { user, tokenVersion } = await accounts.loginUser(email, body.password);
     recordSuccess(bucket);
-    return signIn(request, user);
+    return signIn(request, user, tokenVersion);
   },
   "POST verify": ({ request, body }) => {
     limitPerHour(`verify:${clientIp(request)}`, LOGINS_PER_IP_HOUR);
@@ -111,8 +113,7 @@ const privateRoutes = {
   },
   "PATCH me": ({ user, body }) => accounts.setName(user.id, body.name),
   "POST password": async ({ request, user, body }) => {
-    await accounts.setPassword(user.id, body.password, String(body.currentPassword ?? ""));
-    return signIn(request, user);
+    return signIn(request, user, await accounts.setPassword(user.id, body.password, String(body.currentPassword ?? "")));
   },
   "GET keys": async ({ user }) => ({ keys: await accounts.listKeys(user.id) }),
   "POST keys": async ({ user, body }) => {

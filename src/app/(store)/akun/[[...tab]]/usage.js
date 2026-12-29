@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
 import { Catalog } from "../../beli/shop";
+import { mediaSamples, textSamples } from "../../samples";
 import { api, Copy, field, Field, Loading, LoadError, Notice, panel, rpMicro, tok, useAction, useApi, when } from "../../ui";
+import { Bars, lastDays } from "./bars";
 
 export function Keys({ reloadMe }) {
   const { data, error, reload } = useApi("store/keys");
@@ -45,7 +47,7 @@ export function Keys({ reloadMe }) {
 export function Prices({ me }) {
   const { data, error, reload } = useApi("store/info");
   if (!data) return error ? <LoadError error={error} reload={reload} /> : <Loading what="katalog" />;
-  return <div className="-mt-16"><Catalog prices={data.prices} freeDaily={me.config.freeDailyRequests} /></div>;
+  return <Catalog prices={data.prices} freeDaily={me.config.freeDailyRequests} heading={false} />;
 }
 
 /** Chat against the customer's own key, so it is priced and metered like any other request. */
@@ -65,7 +67,7 @@ export function Studio({ reloadMe }) {
     return failed ? <LoadError error={failed} reload={() => { keys.reload(); info.reload(); }} /> : <Loading what="model" />;
   }
   const key = keys.data.keys.find((k) => k.isActive)?.key;
-  const models = info.data.prices;
+  const models = info.data.prices.filter((p) => p.kind === "text");
   if (!key) return <p className="text-text-muted">Perlu satu kunci aktif. <Link className="font-semibold underline" href="/akun/kunci">Buat kunci API</Link></p>;
   if (!models.length) return <p className="text-text-muted">Katalog belum diisi penjual.</p>;
   const chosen = model || models[0].model;
@@ -146,7 +148,6 @@ export function Studio({ reloadMe }) {
 export function Usage() {
   const [days, setDays] = useState(7);
   const { data, error, reload } = useApi(`store/usage?days=${days}`);
-  const max = Math.max(1, ...(data?.days || []).map((d) => d.tokens));
   return (
     <div className="flex flex-col gap-8">
       <div className="w-48"><Field label="Rentang"><select className={field} value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d === 1 ? "Hari ini" : `${d} hari terakhir`}</option>)}</select></Field></div>
@@ -154,20 +155,12 @@ export function Usage() {
         : !data.recent.length ? <p className="text-text-muted">Belum ada pemakaian di rentang ini.</p> : (
           <>
             <section>
-              <h2 className="text-lg font-semibold">Token per hari</h2>
-              <ul className="mt-3 flex flex-col gap-2">
-                {data.days.map((d) => (
-                  <li key={d.key} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 text-sm tabular-nums">
-                    <span className="text-text-muted">{d.key.slice(8)}/{d.key.slice(5, 7)}/{d.key.slice(2, 4)}</span>
-                    <span className="h-3 rounded-sm bg-surface-3"><span className="block h-full rounded-sm bg-primary" style={{ width: `${Math.max(1, (d.tokens / max) * 100)}%` }} /></span>
-                    <span className="text-right">{tok(d.tokens)}</span>
-                  </li>
-                ))}
-              </ul>
+              <h2 className="text-xl">Token per hari</h2>
+              <Bars days={lastDays(data.days, days)} className="mt-4" />
             </section>
-            <Table title="Per model" head={["Model", "Permintaan", "Token", "Saldo terpotong"]} rows={data.models.map((m) => [m.key, m.requests.toLocaleString("id-ID"), tok(m.tokens), rpMicro(m.costMicro)])} />
+            <Table title="Per model" head={["Model", "Permintaan", "Terpakai", "Saldo terpotong"]} rows={data.models.map((m) => [m.key, m.requests.toLocaleString("id-ID"), m.units ? `${m.units} hasil` : tok(m.tokens), rpMicro(m.costMicro)])} />
             <Table title="50 permintaan terakhir" head={["Waktu", "Model", "Kunci", "Input", "Output", "Dari paket", "Saldo terpotong"]}
-              rows={data.recent.map((r) => [when(r.createdAt), r.model, r.keyName || "Dihapus", tok(r.promptTokens), tok(r.completionTokens), tok(r.packageTokens), rpMicro(r.costMicro)])} />
+              rows={data.recent.map((r) => [when(r.createdAt), r.model, r.keyName || "Dihapus", ...(r.units ? ["1 hasil", "", r.costMicro ? "0" : "1"] : [tok(r.promptTokens), tok(r.completionTokens), tok(r.packageTokens)]), rpMicro(r.costMicro)])} />
           </>
         )}
     </div>
@@ -177,7 +170,7 @@ export function Usage() {
 function Table({ title, head, rows }) {
   return (
     <section>
-      <h2 className="text-lg font-semibold">{title}</h2>
+      <h2 className="text-xl">{title}</h2>
       <div className={`${panel} mt-3 overflow-x-auto`}>
         <table className="w-full whitespace-nowrap text-left text-sm tabular-nums">
           <thead className="border-b border-border text-text-muted"><tr>{head.map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
@@ -191,23 +184,20 @@ function Table({ title, head, rows }) {
 export function Guide() {
   const { data } = useApi("store/info");
   const origin = typeof window === "undefined" ? "" : window.location.origin;
-  const model = data?.prices[0]?.model || "NAMA_MODEL";
-  const samples = [
-    ["Tes cepat dengan curl", `curl ${origin}/v1/chat/completions \\\n  -H "Authorization: Bearer KUNCI_API" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Halo"}]}'`],
-    ["Python (pustaka openai)", `from openai import OpenAI\n\nclient = OpenAI(base_url="${origin}/v1", api_key="KUNCI_API")\nr = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Halo"}],\n)\nprint(r.choices[0].message.content)`],
-    ["Claude Code", `export ANTHROPIC_BASE_URL="${origin}"\nexport ANTHROPIC_AUTH_TOKEN="KUNCI_API"\nexport ANTHROPIC_MODEL="${model}"\nclaude`],
-  ];
+  const of = (kind) => data?.prices.find((p) => p.kind === kind);
+  const samples = [...textSamples(origin, of("text")?.model || "NAMA_MODEL"), ...mediaSamples(origin, of("image"), of("video"))];
   return (
     <div className="flex flex-col gap-8">
       <p className="max-w-prose leading-relaxed text-text-muted">Isi alamat server <code className="text-text-main">{origin}/v1</code> dan kuncimu di aplikasi yang mendukung OpenAI. Ganti KUNCI_API pada contoh dengan <Link className="underline" href="/akun/kunci">kunci milikmu</Link>.</p>
-      {samples.map(([title, code]) => (
+      {samples.map(([title, code, note]) => (
         <section key={title}>
-          <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{title}</h2><Copy text={code} /></div>
+          <div className="flex items-center justify-between gap-3"><h2 className="text-xl">{title}</h2><Copy text={code} /></div>
+          {note && <p className="mt-1 text-sm text-text-muted">{note}</p>}
           <pre className={`${panel} mt-3 overflow-x-auto p-4 text-sm leading-relaxed`}><code>{code}</code></pre>
         </section>
       ))}
       <section>
-        <h2 className="text-lg font-semibold">Arti penolakan</h2>
+        <h2 className="text-xl">Arti penolakan</h2>
         <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[4rem_1fr]">
           {[["401", "Kunci salah, nonaktif, atau dikirim di tempat yang tidak didukung."], ["402", "Token paket dan saldo tidak cukup."], ["403", "Model tidak ada di katalog atau jenis layanan belum dijual."], ["429", "Terlalu cepat, atau jatah model gratis hari ini habis."]].map(([c, t]) => (
             <div key={c} className="contents"><dt className="font-semibold tabular-nums">{c}</dt><dd className="text-text-muted">{t}</dd></div>

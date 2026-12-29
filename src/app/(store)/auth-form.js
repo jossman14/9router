@@ -3,7 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import Button from "@/shared/components/Button";
-import { api, field, Field, Notice, panel, useAction, useApi } from "./ui";
+import { AuthFrame } from "./pages";
+import { api, field, Field, Notice, useAction, useApi } from "./ui";
 
 // Only a page on this site. Let the browser parse it: "//evil", "/\evil" and "/<tab>/evil" all leave the site.
 const safeNext = (v) => {
@@ -29,13 +30,14 @@ export default function AuthForm({ mode, next, refCode }) {
   };
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-10">
-      <Link href="/beli" className="mb-6 text-lg font-bold tracking-tight">{data?.config.storeName || "Jossman"}</Link>
-      <form onSubmit={submit} className={`${panel} flex flex-col gap-4 p-5 sm:p-7`}>
-        <h1 className="text-2xl font-bold tracking-tight">{signup ? "Buat akun" : "Masuk"}</h1>
+    <AuthFrame title={signup ? "Buat akun" : "Masuk"} foot={<>
+      {signup ? "Sudah punya akun? " : "Belum punya akun? "}
+      <Link className="font-semibold underline underline-offset-4" href={signup ? "/masuk" : "/daftar"}>{signup ? "Masuk" : "Daftar"}</Link>
+    </>}>
+      <form onSubmit={submit} className="flex flex-col gap-4">
         {closed && <Notice tone="info">Pendaftaran sedang ditutup.</Notice>}
         {signup && <Field label="Nama"><input className={field} value={form.name} onChange={set("name")} autoComplete="name" maxLength={60} /></Field>}
-        <Field label="Email"><input className={field} type="email" required value={form.email} onChange={set("email")} autoComplete="email" /></Field>
+        <Field label="Email" hint={signup && data?.config.mail ? "Kami kirim tautan verifikasi ke alamat ini." : undefined}><input className={field} type="email" required value={form.email} onChange={set("email")} autoComplete="email" /></Field>
         <Field label="Kata sandi" hint={signup ? "Minimal 8 karakter." : undefined}>
           <input className={field} type="password" required minLength={signup ? 8 : undefined} maxLength={72} value={form.password} onChange={set("password")} autoComplete={signup ? "new-password" : "current-password"} />
         </Field>
@@ -44,12 +46,8 @@ export default function AuthForm({ mode, next, refCode }) {
         <Button type="submit" size="lg" loading={busy} disabled={closed} fullWidth>{signup ? "Buat akun" : "Masuk"}</Button>
         {signup
           ? <p className="text-sm text-text-muted">Dengan mendaftar kamu menyetujui <Link className="underline" href="/ketentuan">ketentuan dan privasi</Link>.</p>
-          : <p className="text-sm text-text-muted">Lupa kata sandi? Hubungi admin{data?.config.contact ? `: ${data.config.contact}` : ""}.</p>}
+          : <Link className="self-start text-sm underline underline-offset-4" href="/lupa-sandi">Lupa kata sandi?</Link>}
       </form>
-      <p className="mt-5 text-sm">
-        {signup ? "Sudah punya akun? " : "Belum punya akun? "}
-        <Link className="font-semibold text-primary underline" href={signup ? "/masuk" : "/daftar"}>{signup ? "Masuk" : "Daftar"}</Link>
-      </p>
-    </main>
+    </AuthFrame>
   );
 }

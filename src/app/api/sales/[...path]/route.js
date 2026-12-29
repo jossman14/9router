@@ -27,7 +27,7 @@ const routes = {
   "GET customers": async ({ query }) => ({ customers: await reports.listCustomers(query.get("q") || "") }),
   "POST customers/:id/active": ({ id, body }) => reports.setCustomerActive(id, body.isActive === true),
   "POST customers/:id/balance": ({ id, body }) => reports.adjustBalance(id, body.amountIdr, body.note),
-  "POST customers/:id/password": ({ id, body }) => setPassword(id, body.password),
+  "POST customers/:id/password": async ({ id, body }) => { await setPassword(id, body.password); },
   "POST customers/:id/verify": ({ id }) => markVerified(id),
   "GET codes": async () => ({ codes: await reports.listCodes() }),
   "POST codes": async ({ body }) => ({ code: await orders.createCode(body) }),
