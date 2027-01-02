@@ -238,7 +238,8 @@ function AutoPay({ order, onPaid, onDone }) {
           <ol className="mb-3 ml-5 list-decimal text-text-muted"><li>Buka aplikasi bank atau dompet digital, lalu ketuk QRIS, Scan, atau Bayar.</li><li>Arahkan kamera ke kode QR.</li><li>Cocokkan nama penerima dan nominalnya, lalu masukkan PIN.</li></ol>
           <p className="font-semibold">Membayar dari ponsel yang sama</p>
           <ol className="ml-5 list-decimal text-text-muted"><li>Tekan “Simpan gambar QRIS”.</li><li>Buka aplikasi bank atau dompet digital, pilih bayar dengan QRIS, lalu ambil gambar dari galeri.</li><li>Pastikan nominalnya {rp(order.payAmount)}, bayar, lalu kembali ke halaman ini.</li></ol>
-          <a href="https://bayar.nusawangsa.com/cara-bayar/" target="_blank" rel="noopener" className="inline-flex h-11 items-center underline underline-offset-4">Panduan lengkap dan kendala umum</a></details>
+          <p className="mt-3 font-semibold">Kalau ada kendala</p>
+          <ul className="ml-5 list-disc text-text-muted"><li>Waktu bayar habis: jangan bayar kode yang lama. Buat kode baru.</li><li>Kode tidak terbaca kamera: terangkan layar dan perbesar kodenya, atau simpan gambarnya lalu buka dari galeri.</li><li>Sudah membayar, tetapi status belum berubah: tunggu beberapa menit dan jangan membayar lagi. Simpan bukti bayarnya.</li></ul></details>
         <p role="status" className="text-sm">Menunggu pembayaran. Halaman ini berubah sendiri, tidak perlu kirim bukti.</p>
         <Notice>{error}</Notice>
         <div className="flex flex-wrap gap-2"><a href={qr} download="qris.png" className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Simpan gambar QRIS</a>{cancel}</div>
