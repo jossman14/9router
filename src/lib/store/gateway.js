@@ -41,8 +41,9 @@ export async function invoiceByOrder(orderId) {
   return invoice;
 }
 
+/** The full QRIS card (ASPI bulletin 3/III/2021). Never crop it or put a logo on it. */
 export async function qrPng(gatewayId) {
-  const res = await call(`/invoices/${encodeURIComponent(gatewayId)}/qr.png`);
+  const res = await call(`/invoices/${encodeURIComponent(gatewayId)}/qris.png`);
   if (!res.ok) throw new StoreError("Gambar QRIS gagal dimuat. Muat ulang halaman ini.", 502);
   return res.arrayBuffer();
 }

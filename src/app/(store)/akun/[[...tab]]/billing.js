@@ -220,7 +220,7 @@ function AutoPay({ order, onPaid, onDone }) {
   return (
     <div className="mt-5 grid gap-6 border-t border-dashed border-border pt-5 sm:grid-cols-[auto_1fr] sm:gap-8">
       {/* eslint-disable-next-line @next/next/no-img-element -- private, one-off image */}
-      <img src={qr} alt="Kode QRIS untuk membayar pesanan ini" width={264} height={264} className="mx-auto size-64 rounded-xl border border-border bg-white object-contain p-2" />
+      <img src={qr} alt="Kode QRIS untuk membayar pesanan ini" width={810} height={1110} className="mx-auto h-auto w-[300px] max-w-full" />
       <div className="flex min-w-0 flex-col items-start gap-4">
         <div>
           <p className="text-sm text-text-muted">Bayar persis</p>
@@ -231,8 +231,14 @@ function AutoPay({ order, onPaid, onDone }) {
           <p className="flex justify-between text-sm"><span>Sisa waktu bayar</span><b className="tabular-nums">{clock(left)}</b></p>
           <Meter left={left} total={900} label="Sisa waktu bayar" className="mt-2" thin />
         </div>
-        <details className="text-sm"><summary className="flex h-11 items-center gap-1 font-semibold"><Icon name="expand_more" />Membayar dari ponsel ini?</summary>
-          <ol className="ml-5 list-decimal text-text-muted"><li>Tekan “Simpan gambar QRIS”.</li><li>Buka aplikasi bank atau dompet digital, pilih bayar dengan QRIS, lalu ambil gambar dari galeri.</li><li>Pastikan nominalnya {rp(order.payAmount)}, bayar, lalu kembali ke halaman ini.</li></ol></details>
+        {/* eslint-disable-next-line @next/next/no-img-element -- static SVG; must stay outside the QRIS card */}
+        <img src="/toko/metode-qris.svg" width={592} height={208} className="h-auto w-full max-w-sm" alt="Contoh aplikasi yang bisa dipakai: GoPay, OVO, DANA, ShopeePay, LinkAja, BCA mobile, Livin' by Mandiri, BRImo, wondr by BNI, BYOND by BSI, blu, Bank Jago, SeaBank, Jenius, dan CIMB Niaga." />
+        <details className="text-sm"><summary className="flex h-11 cursor-pointer items-center gap-1 font-semibold"><Icon name="expand_more" />Cara bayar</summary>
+          <p className="font-semibold">Kode tampil di layar lain</p>
+          <ol className="mb-3 ml-5 list-decimal text-text-muted"><li>Buka aplikasi bank atau dompet digital, lalu ketuk QRIS, Scan, atau Bayar.</li><li>Arahkan kamera ke kode QR.</li><li>Cocokkan nama penerima dan nominalnya, lalu masukkan PIN.</li></ol>
+          <p className="font-semibold">Membayar dari ponsel yang sama</p>
+          <ol className="ml-5 list-decimal text-text-muted"><li>Tekan “Simpan gambar QRIS”.</li><li>Buka aplikasi bank atau dompet digital, pilih bayar dengan QRIS, lalu ambil gambar dari galeri.</li><li>Pastikan nominalnya {rp(order.payAmount)}, bayar, lalu kembali ke halaman ini.</li></ol>
+          <a href="https://bayar.nusawangsa.com/cara-bayar/" target="_blank" rel="noopener" className="inline-flex h-11 items-center underline underline-offset-4">Panduan lengkap dan kendala umum</a></details>
         <p role="status" className="text-sm">Menunggu pembayaran. Halaman ini berubah sendiri, tidak perlu kirim bukti.</p>
         <Notice>{error}</Notice>
         <div className="flex flex-wrap gap-2"><a href={qr} download="qris.png" className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-sm font-semibold hover:bg-surface-2">Simpan gambar QRIS</a>{cancel}</div>
